@@ -1,5 +1,8 @@
 # Architecture
 
+> **Superseded.** This file describes the ACL-004 scope and is out of date. See
+> [docs/guide/architecture.md](guide/architecture.md) for the current system.
+
 ACL-001 implements the engineering foundation; ACL-002 adds server-side accounts,
 opaque sessions, device registration and recovery, documented in AUTHENTICATION.md.
 Acloud is the working name
