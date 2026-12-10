@@ -100,7 +100,7 @@ Existing ACL-001 checkouts should add DEV_MAIL_ENABLED, DEV_SMTP_HOST,
 WEB_BASE_URL and WEB_ORIGIN from .env.example to their ignored .env, without
 overwriting credentials. services:up now starts both PostgreSQL and Mailpit.
 On Windows after installing Docker, open a new terminal; an already-running
-Codex shell may still have the old PATH. The installed Docker directory must be
+terminal session may still have the old PATH. The installed Docker directory must be
 on that shell's PATH so its credential helper can also be found.
 GET http://localhost:3001/health returns:
 
