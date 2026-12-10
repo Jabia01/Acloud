@@ -32,7 +32,9 @@ environment instead of loosening the staging beta (AGENTS.md rule 22).
 
 ## Non-goals
 
-- Apple in-app purchase (needs its own spec; AGENTS.md rule 17).
+- Apple in-app purchase. Owner decision (10 December 2026): storage is sold
+  only on the website through Paystack and the iOS app stays free with no
+  payment code (AGENTS.md rule 17).
 - Free Up Space / any device-original removal.
 - Enabling account deletion or retention execution. This spec only requires
   that the gates for them exist; they open separately once the retention policy
@@ -107,6 +109,17 @@ Gate rows stay append-only and admin-approved with MFA, as today.
 Reuse `beta_switches` names in production: `registration` (new), `uploads`,
 `multipart`, `restore`, `worker_*`. Flipping a switch needs admin MFA and is
 audited. Closing `registration` never affects existing accounts.
+
+## iOS app changes
+
+- The app must not show prices, plan names to buy, or links or wording that
+  steer customers to purchase on the website (App Review 3.1.1/3.1.3). A
+  10 December check found none in apps/ios/Sources.
+- `AccountView.swift` hard-codes `https://staging.useacloud.com` for password
+  recovery and account deletion. These must come from the Release build
+  configuration (the same place as the API origin) so a production build never
+  links to staging.
+- Release builds point at the production API and storage origins.
 
 ## Data safety
 
