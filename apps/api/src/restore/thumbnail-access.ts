@@ -1,8 +1,8 @@
+import {gatedRelease} from '../launch/config';
 import {ForbiddenException,ServiceUnavailableException} from '@nestjs/common';
 import type {PoolClient} from 'pg';
 import type {Principal} from '../auth/auth.service';
 import {ownerTestConfiguration,ownerTestConfigured,OWNER_TEST_FILE_BYTES} from '../beta/owner-test';
-import {betaConfiguration} from '../beta/config';
 import type {BetaPolicy} from '../beta/policy';
 // Small derivatives never grant original-download or Photos reconstruction access.
 export async function thumbnailAccess(c:PoolClient,p:Principal,id:string,write:boolean,beta:BetaPolicy){
@@ -23,9 +23,8 @@ export async function thumbnailAccess(c:PoolClient,p:Principal,id:string,write:b
   if(!asset)throw new ForbiddenException('Private thumbnail access unavailable');
   return;
  }
- const cfg=betaConfiguration();
  if(process.env.NODE_ENV==='production'){
-  if(!cfg.enabled)throw new ForbiddenException('Thumbnail acceptance pending');
+  if(!gatedRelease())throw new ForbiddenException('Thumbnail acceptance pending');
   await beta.assertEnvironment(c);await beta.active(p.userId,c);await beta.requireAdmission('REAL_MEDIA',c);
  }
  if(write){
