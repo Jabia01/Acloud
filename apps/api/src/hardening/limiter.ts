@@ -13,11 +13,14 @@ export class MemoryRateLimitStore extends RateLimitStore{
 }
 @Injectable() export class PostgresRateLimitStore extends RateLimitStore{
  constructor(@Inject(DatabaseService)private db:DatabaseService){super();}
- async consume(key:string,limit:number,windowSeconds:number){return this.db.transaction(async c=>{
-  // Bound cardinality under concurrent first-use keys. Existing-key updates serialize only their row.
-  if(!(await c.query('SELECT key_hash FROM distributed_limits WHERE key_hash=$1',[key])).rowCount){await c.query('SELECT pg_advisory_xact_lock(101001)');if(Number((await c.query('SELECT count(*) n FROM distributed_limits')).rows[0].n)>=limitSetting('RATE_LIMIT_MAX_KEYS',100000,1000000))return false;}
-  const r=(await c.query(`INSERT INTO distributed_limits(key_hash,count,expires_at) VALUES($1,1,now()+$3*interval '1 second') ON CONFLICT(key_hash) DO UPDATE SET count=CASE WHEN distributed_limits.expires_at<=now() THEN 1 ELSE LEAST(distributed_limits.count+1,$2+1) END,expires_at=CASE WHEN distributed_limits.expires_at<=now() THEN now()+$3*interval '1 second' ELSE distributed_limits.expires_at END RETURNING count`,[key,limit,windowSeconds])).rows[0];return r.count<=limit;
- });}
+ private live?:{count:number,at:number};
+ /** Live-key count, refreshed at most every few seconds per instance. Avoids a global lock and a full count on every new key. */
+ private async liveKeys(){const now=Date.now();if(!this.live||now-this.live.at>=5000)this.live={count:Number((await this.db.query('SELECT count(*) n FROM distributed_limits WHERE expires_at>now()')).rows[0]?.n??0),at:now};return this.live.count;}
+ async consume(key:string,limit:number,windowSeconds:number){
+  // Bound cardinality approximately: overshoot is limited to keys created during one refresh interval.
+  if(!(await this.db.query('SELECT 1 FROM distributed_limits WHERE key_hash=$1 AND expires_at>now()',[key])).rowCount){if(await this.liveKeys()>=limitSetting('RATE_LIMIT_MAX_KEYS',100000,1000000))return false;if(this.live)this.live.count++;}
+  const r=(await this.db.query(`INSERT INTO distributed_limits(key_hash,count,expires_at) VALUES($1,1,now()+$3*interval '1 second') ON CONFLICT(key_hash) DO UPDATE SET count=CASE WHEN distributed_limits.expires_at<=now() THEN 1 ELSE LEAST(distributed_limits.count+1,$2+1) END,expires_at=CASE WHEN distributed_limits.expires_at<=now() THEN now()+$3*interval '1 second' ELSE distributed_limits.expires_at END RETURNING count`,[key,limit,windowSeconds])).rows[0];return Number(r?.count??limit+1)<=limit;
+ }
  async allows(key:string,limit:number){const r=(await this.db.query('SELECT count FROM distributed_limits WHERE key_hash=$1 AND expires_at>now()',[key])).rows[0];return !r||Number(r.count)<limit;}
 }
 @Injectable() export class DistributedRateLimiter {
