@@ -26,3 +26,6 @@ apps/ios/BackupClient.xcodeproj/
 apps/ios/Configuration/Info.plist
 *.tombstone
 *.inventory/
+
+# Claude Code personal settings
+.claude/settings.local.json
