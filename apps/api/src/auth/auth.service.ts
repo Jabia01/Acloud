@@ -1,4 +1,5 @@
 import {betaConfiguration} from '../beta/config';
+import {coalescer} from '../hardening/coalesced-events';
 import {limitSetting} from '../hardening/config';
 import { BadRequestException, ConflictException, Inject, Injectable, UnauthorizedException } from '@nestjs/common';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
@@ -64,7 +65,7 @@ export class AuthService {
     const found = await this.db.query('SELECT * FROM users WHERE email_normalized=$1', [normalized]);
     const candidate = found.rows[0];
     const valid = await this.passwords.verify(candidate?.password_hash, password);
-    if (!valid || !candidate || candidate.status !== 'ACTIVE') { await this.db.query("INSERT INTO operational_security_events(id,code) VALUES($1,'CUSTOMER_LOGIN_FAILED')",[randomUUID()]); throw new UnauthorizedException(INVALID); }
+    if (!valid || !candidate || candidate.status !== 'ACTIVE') { coalescer(this.db).security('CUSTOMER_LOGIN_FAILED'); throw new UnauthorizedException(INVALID); }
     const raw = issue();
     return this.db.transaction(async client => {
       const locked = await client.query('SELECT * FROM users WHERE id=$1 FOR UPDATE', [candidate.id]);
@@ -110,7 +111,9 @@ export class AuthService {
       AND u.status='ACTIVE' AND u.privacy_state='ACTIVE'`, [hash]);
     const session = result.rows[0];
     if (!session) throw new UnauthorizedException('Authentication required');
-    await this.db.query("UPDATE sessions SET last_seen_at=now() WHERE id=$1 AND last_seen_at<now()-interval '1 minute'", [session.id]);
+    // Sliding expiry: a session lapses after 30 idle days, so background backup on a phone in daily use
+    // is never signed out, but no session outlives 365 days from sign-in.
+    await this.db.query("UPDATE sessions SET last_seen_at=now(),expires_at=GREATEST(expires_at,LEAST(created_at+interval '365 days',now()+interval '30 days')) WHERE id=$1 AND last_seen_at<now()-interval '1 minute'", [session.id]);
     if (session.device_id) await this.db.query("UPDATE devices SET last_seen_at=now() WHERE id=$1 AND last_seen_at<now()-interval '1 minute'", [session.device_id]);
     return { userId: session.user_id, sessionId: session.id, deviceId: session.device_id };
   }
@@ -165,6 +168,9 @@ export class AuthService {
     const found = await this.db.query('SELECT id FROM users WHERE email_normalized=$1', [normalized]);
     const raw = issue();
     let recipient: string | null = null;
+    // Unknown addresses still run a short transaction so the response time does not
+    // reveal whether an account exists as plainly.
+    if (!found.rows[0]) await this.db.transaction(async client => { await client.query('SELECT id FROM users WHERE id=$1 FOR UPDATE', [randomUUID()]); }).catch(() => {});
     if (found.rows[0]) {
       try { recipient = await this.db.transaction(async client => {
         const result = await client.query('SELECT * FROM users WHERE id=$1 FOR UPDATE', [found.rows[0]!.id]);
@@ -172,7 +178,12 @@ export class AuthService {
         if (!user || user.status !== 'ACTIVE' || (kind === 'verify' && user.email_verified_at !== null)) return null;
         const table = kind === 'verify' ? 'email_verification_tokens' : 'password_reset_tokens';
         // Constant table identifiers only, never derived from a request.
-        await client.query(`UPDATE ${table} SET used_at=now() WHERE user_id=$1 AND used_at IS NULL`, [user.id]);
+        // A new reset link leaves the two newest earlier unexpired links valid, so repeated
+        // "forgot password" requests by someone else cannot kill the link the owner
+        // is about to open. Using any reset link still invalidates all of them.
+        if (kind === 'reset') await client.query(`UPDATE password_reset_tokens SET used_at=now() WHERE user_id=$1 AND used_at IS NULL AND id NOT IN (
+          SELECT id FROM password_reset_tokens WHERE user_id=$1 AND used_at IS NULL AND expires_at>now() ORDER BY expires_at DESC,id DESC LIMIT 2)`, [user.id]);
+        else await client.query(`UPDATE ${table} SET used_at=now() WHERE user_id=$1 AND used_at IS NULL`, [user.id]);
         await client.query(`INSERT INTO ${table} (id,user_id,token_hash,expires_at) VALUES ($1,$2,$3,now()+interval '${kind === 'verify' ? '24 hours' : '30 minutes'}')`, [randomUUID(), user.id, digest(raw)]);
         if(this.mail.enqueueInTransaction){
           // Issuance, old-token invalidation and encrypted delivery job commit together.

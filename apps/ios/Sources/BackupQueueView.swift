@@ -149,7 +149,14 @@ private struct DevelopmentTestPreparer: ResourcePreparer {
   deviceID=boundDevice
   #endif
   let lib=UserDefaults.standard.string(forKey:key).flatMap(UUID.init(uuidString:)) ?? UUID();UserDefaults.standard.set(lib.uuidString,forKey:key)
-  let storage=URL(string:Bundle.main.object(forInfoDictionaryKey:"StorageOrigin") as? String ?? "http://127.0.0.1:9000")!
+  // Release builds fail closed: no local fallback, and the configured storage origin must be HTTPS.
+  #if DEBUG
+  let storageFallback:String?="http://127.0.0.1:9000"
+  #else
+  let storageFallback:String?=nil
+  #endif
+  let configuredStorage=(Bundle.main.object(forInfoDictionaryKey:"StorageOrigin") as? String).flatMap{$0.isEmpty ? nil : $0} ?? storageFallback
+  guard let storageText=configuredStorage,let storage=URL(string:storageText),storage.host != nil,storage.scheme=="https" || _isDebugAssertConfiguration() else{throw BackupFailure.missing}
   let transfer=try PartURLSessionTransport(origin:storage,background:background,sessionIdentifier:PartURLSessionTransport.sessionIdentifier(bundleIdentifier:Bundle.main.bundleIdentifier ?? "com.example.backupclient.dev"),allowLocalHTTP: _isDebugAssertConfiguration())
   let multipartAPI=try HTTPMultipartAPI(base:base,tokens:tokens,allowLocalHTTP:_isDebugAssertConfiguration());manifestAPI=multipartAPI
   #if DEBUG

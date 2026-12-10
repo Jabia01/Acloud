@@ -242,6 +242,19 @@ describe('real PostgreSQL account security', { concurrency: false }, () => {
     assert.deepEqual(known.body, absent.body); safe(known.body, message('reset').token);
     const row = (await pool.query('SELECT token_hash FROM password_reset_tokens WHERE user_id=$1', [userId])).rows[0]; assert.equal(row.token_hash, digest(message('reset').token));
   });
+  test('repeated forgot-password requests cannot kill a recent reset link; using one kills all', async () => {
+    await post('/auth/password/forgot', { email: address }).expect(202); const first = message('reset').token;
+    await post('/auth/password/forgot', { email: address }).expect(202); await post('/auth/password/forgot', { email: address }).expect(202);
+    const latest = message('reset').token;
+    assert.equal(Number((await pool.query('SELECT count(*) n FROM password_reset_tokens WHERE user_id=$1 AND used_at IS NULL', [userId])).rows[0].n), 3);
+    await post('/auth/password/forgot', { email: address }).expect(202);
+    assert.equal(Number((await pool.query('SELECT count(*) n FROM password_reset_tokens WHERE user_id=$1 AND used_at IS NULL', [userId])).rows[0].n), 3);
+    await post('/auth/password/reset', { token: first, password: randomUUID() }).expect(400);
+    const replacement = randomUUID().repeat(2);
+    await post('/auth/password/reset', { token: latest, password: replacement }).expect(200);
+    assert.equal(Number((await pool.query('SELECT count(*) n FROM password_reset_tokens WHERE user_id=$1 AND used_at IS NULL', [userId])).rows[0].n), 0);
+    password = replacement; await login().expect(200);
+  });
   test('expired reset fails and does not change password', async () => {
     await post('/auth/password/forgot', { email: address }).expect(202); const raw = message('reset').token;
     await pool.query("UPDATE password_reset_tokens SET expires_at=now()-interval '1 second' WHERE user_id=$1", [userId]);
@@ -320,6 +333,29 @@ describe('real PostgreSQL account security', { concurrency: false }, () => {
       const limited = await request(limitedApp.getHttpServer()).post('/auth/register').send({ email: address, password }).expect(429); assert.equal(limited.headers['retry-after'], '600');
       for (let attempt = 0; attempt < 15; attempt++) await request(limitedApp.getHttpServer()).post('/auth/login').send({ email: address, password: randomUUID() }).expect(401);
       await request(limitedApp.getHttpServer()).post('/auth/login').send({ email: address, password }).expect(429);
+    } finally { await limitedApp.close(); }
+  });
+  test('sessions slide to 30 idle days but never outlive 365 days from sign-in', async () => {
+    const token = (await login().expect(200)).body.sessionToken as string;
+    const id = (await pool.query('SELECT id FROM sessions WHERE user_id=$1 ORDER BY created_at DESC LIMIT 1', [userId])).rows[0].id;
+    await pool.query("UPDATE sessions SET created_at=now()-interval '20 days',last_seen_at=now()-interval '2 minutes',expires_at=now()+interval '10 days' WHERE id=$1", [id]);
+    await get('/me', token).expect(200);
+    const slid = (await pool.query("SELECT expires_at>now()+interval '29 days' AS ok FROM sessions WHERE id=$1", [id])).rows[0];
+    assert.equal(slid.ok, true);
+    await pool.query("UPDATE sessions SET created_at=now()-interval '364 days',last_seen_at=now()-interval '2 minutes',expires_at=now()+interval '1 hour' WHERE id=$1", [id]);
+    await get('/me', token).expect(200);
+    const capped = (await pool.query("SELECT expires_at<=created_at+interval '365 days' AS ok FROM sessions WHERE id=$1", [id])).rows[0];
+    assert.equal(capped.ok, true);
+    await pool.query("UPDATE sessions SET last_seen_at=now()-interval '31 days',expires_at=now()-interval '1 second' WHERE id=$1", [id]);
+    await get('/me', token).expect(401);
+  });
+  test('successful logins never count toward the per-account lockout', async () => {
+    const module = await Test.createTestingModule({ imports: [AppModule] }).overrideProvider(AccountMailer).useValue(mail).compile();
+    const limitedApp = module.createNestApplication(); limitedApp.useGlobalFilters(new SafeErrors()); await limitedApp.init();
+    try {
+      for (let attempt = 0; attempt < 20; attempt++) await request(limitedApp.getHttpServer()).post('/auth/login').send({ email: address, password, signOutOtherSessions: true }).expect(200);
+      for (let attempt = 0; attempt < 9; attempt++) await request(limitedApp.getHttpServer()).post('/auth/login').send({ email: address, password: randomUUID() }).expect(401);
+      await request(limitedApp.getHttpServer()).post('/auth/login').send({ email: address, password, signOutOtherSessions: true }).expect(200);
     } finally { await limitedApp.close(); }
   });
 });
