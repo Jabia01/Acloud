@@ -1,7 +1,7 @@
 # PRODUCTION template only. No credentials or PASS evidence supplied.
-# Will not start until ACL-005 (docs/specs/ACL-005_PRODUCTION_LAUNCH.md) is
-# approved and implemented: today start.mjs and the API refuse APP_ENV=production
-# customer onboarding by design. Never reuse any staging value below.
+# See docs/specs/ACL-005_PRODUCTION_LAUNCH.md and infrastructure/PRODUCTION_SETUP.md.
+# Customers stay out until LAUNCH_ENABLED=true and every launch gate is PASS.
+# Never reuse any staging value below.
 NODE_ENV=production
 APP_ENV=production
 MAX_USER_STORAGE_BYTES=5000000000
@@ -10,10 +10,15 @@ MAX_CONCURRENT_UPLOADS=3
 MAX_SINGLE_FILE_SIZE=1073741824
 MAX_DAILY_UPLOAD_BYTES=5000000000
 DATABASE_URL=
+# Explicit bindings checked by start.mjs before any production service starts.
+PRODUCTION_DATABASE_NAME=
+PRODUCTION_DATABASE_HOST=
+PRODUCTION_MIGRATION_ROLE=
 DATABASE_CA_FILE=
 STORAGE_PROVIDER=backblaze_b2
 STORAGE_ENVIRONMENT=production
 B2_BUCKET_NAME=
+PRODUCTION_EXPECTED_BUCKET=
 B2_BUCKET_ID=
 B2_REGION=
 B2_S3_ENDPOINT=
@@ -87,7 +92,9 @@ LIFECYCLE_LEDGER_DIR=/data/ledger
 AUDIT_ARCHIVE_DIR=/data/audit
 
 
-# ACL-005 launch admission (proposed; not read by current code).
+# ACL-005 launch admission. LAUNCH_* must match the web deployment's values.
+# Minimum iOS app version allowed to upload (optional).
+LAUNCH_MIN_APP_VERSION=
 LAUNCH_ENABLED=false
 LAUNCH_ENVIRONMENT_ID=
 LAUNCH_RELEASE_ID=
