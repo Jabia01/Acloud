@@ -46,6 +46,9 @@ RATE_LIMIT_BACKEND=postgres
 # Connections per API or worker process (default 10, max 50). Keep the total of
 # all processes below the Supabase pooler limit.
 DATABASE_POOL_MAX=10
+# Ops alerts (integrity, outages, dead jobs) are emailed here through Resend.
+# Requires EMAIL_PROVIDER=resend. Empty keeps alerts stored but undelivered.
+ALERT_EMAIL_TO=
 RATE_LIMIT_KEY_SECRET=
 ADMIN_MFA_REQUIRED=true
 MFA_ENCRYPTION_KEY=

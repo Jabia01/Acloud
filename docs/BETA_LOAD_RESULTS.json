@@ -1,38 +1,38 @@
 {
   "result": "PASS",
-  "at": "2026-12-10T16:45:02.859Z",
+  "at": "2026-12-10T16:50:35.851Z",
   "scope": "local generated fixtures; concurrency five; deterministic provider; not B2 or hosted capacity guarantee",
   "cohort": 25,
   "metrics": {
     "signin": {
       "operations": 25,
-      "p95Ms": 608.92,
-      "maxMs": 646.19
+      "p95Ms": 548.97,
+      "maxMs": 565.43
     },
     "upload": {
       "operations": 25,
-      "p95Ms": 93.2,
-      "maxMs": 123.23
+      "p95Ms": 74.76,
+      "maxMs": 94.02
     },
     "browse": {
       "operations": 1000,
-      "p95Ms": 5.82,
-      "maxMs": 18.79
+      "p95Ms": 4.98,
+      "maxMs": 10.35
     },
     "worker": {
       "operations": 100,
-      "p95Ms": 5.59,
-      "maxMs": 8.88
+      "p95Ms": 3.96,
+      "maxMs": 5.05
     },
     "admin": {
       "operations": 25,
-      "p95Ms": 4.28,
-      "maxMs": 5.44
+      "p95Ms": 2.8,
+      "maxMs": 4.33
     },
     "alert": {
       "operations": 10,
-      "p95Ms": 1.98,
-      "maxMs": 1.98
+      "p95Ms": 1.49,
+      "maxMs": 1.49
     }
   }
 }

@@ -3,6 +3,7 @@ import {ownerReadOnlyConfiguration} from '../admin/owner-read-only';
 import {betaConfiguration} from '../beta/config';
 import {storageConfig} from '../uploads/storage-config';
 import {clientIpSecret,trustProxySetting} from './client-ip';
+import {email} from '../auth/input';
 export type Environment='development'|'test'|'staging'|'production';
 const sensitiveFlags=['ENABLE_FREE_UP_SPACE','DISPOSABLE_CLEANUP_CONTEXT','DEV_MAIL_ENABLED','DEV_PHOTOKIT_ENABLED','B2_LIVE_TEST_ENABLED','ALLOW_ADMIN_BOOTSTRAP','MOCK_BILLING_ENABLED','DEBUG_ENDPOINTS_ENABLED','ALLOW_LIVE_STORAGE_TESTS','CUSTOMER_REGISTRATION_ENABLED'];
 function required(e:NodeJS.ProcessEnv,name:string){const v=e[name];if(!v||v.length<16||/placeholder|change_me|example|local_dev|test_secret/i.test(v))throw new Error(`Unsafe production setting: ${name}`);return v;}
@@ -30,6 +31,7 @@ export function validateConfiguration(e:NodeJS.ProcessEnv=process.env){
   else if(e.EMAIL_PROVIDER==='smtp'){if(e.SMTP_TLS!=='true'||!e.SMTP_HOST)throw new Error('Production email required');required(e,'SMTP_PASSWORD');if(!e.SMTP_USER||/[\r\n]/.test(e.SMTP_USER))throw new Error('SMTP identity required');}
   else throw new Error('Production email required');
   storageConfig(e);
+  if(e.ALERT_EMAIL_TO){if(e.EMAIL_PROVIDER!=='resend')throw new Error('Alert email requires Resend');try{email(e.ALERT_EMAIL_TO);}catch{throw new Error('Invalid alert email address');}}
   if(e.BILLING_ENABLED==='true'){const key=required(e,'PAYSTACK_SECRET_KEY');if(e.PAYSTACK_ENVIRONMENT!==(mode==='production'?'LIVE':'TEST')||!key.startsWith(mode==='production'?'sk_live_':'sk_test_'))throw new Error('Paystack environment mismatch');}
   if(e.DELETION_COOLDOWN_SECONDS!==undefined&&Number(e.DELETION_COOLDOWN_SECONDS)<86400)throw new Error('Unsafe deletion cooling-off policy');
   if(e.ACCOUNT_DELETION_ENABLED==='true'&&e.PRIVACY_RETENTION_APPROVED!=='true')throw new Error('Approved retention policy required');
