@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { DatabaseService } from '../database.service';
 import type { Principal } from '../auth/auth.service';
-import { ObjectStorageProvider, type VerificationResult } from './storage';
+import { ObjectStorageProvider, type VerificationResult, type StoredPart } from './storage';
 import { defaultQuota, downloadTTL, uploadTTL, maximumUploadAuthorizationSeconds, partSize, sessionTTL, type UploadInput } from './input';
 export const safeAsset = (r: Record<string,any>) => ({id:r.id,mediaType:r.media_type,status:r.status,sizeBytes:r.verified_size_bytes === null ? null : Number(r.verified_size_bytes)});
 const safeUpload = (r: Record<string,any>) => ({id:r.id,assetId:r.asset_id,status:r.status,expiresAt:new Date(r.expires_at).toISOString(),errorCode:r.last_error_code ?? null,transferMode:r.transfer_mode ?? 'single',partSizeBytes:r.part_size_bytes ? Number(r.part_size_bytes) : null});
@@ -194,19 +194,30 @@ export class UploadService {
   }
   async multipartStart(p: Principal,id: string) {
     await this.beta.upload(p);await this.beta.open('multipart');
-    return this.db.transaction(async c=>{
+    // Storage calls run outside database transactions so a slow provider never holds
+    // the user's row lock (which every authenticated request of that user needs).
+    const claim=await this.db.transaction(async c=>{
       await this.lock(c,p); await this.expire(c,p); const r=await this.owned(c,p,id); this.activeMultipart(r);
-      if(r.status==='PROTECTED' || r.completed_version_id) return safeUpload(r);
-      if(!r.multipart_upload_id) {
-        // Hold the serialized user/session lock. A crash here can orphan a storage upload;
-        // bucket lifecycle must abort unreferenced incomplete uploads after retention.
-        const upload=await this.storage.beginMultipart(r.storage_object_key);
+      return r;
+    });
+    if(claim.status==='PROTECTED' || claim.completed_version_id || claim.multipart_upload_id) return safeUpload(claim);
+    // A crash between this call and the commit below can orphan a storage upload;
+    // bucket lifecycle must abort unreferenced incomplete uploads after retention.
+    const upload=await this.storage.beginMultipart(claim.storage_object_key);
+    let unused=true;
+    try {
+      return await this.db.transaction(async c=>{
+        await this.lock(c,p); await this.expire(c,p); const r=await this.owned(c,p,id); this.activeMultipart(r);
+        if(r.status==='PROTECTED' || r.completed_version_id || r.multipart_upload_id || r.storage_object_key!==claim.storage_object_key) return safeUpload(r);
         await c.query("UPDATE upload_sessions SET multipart_upload_id=$2,status='UPLOADING' WHERE id=$1",[id,upload]);
         await c.query("UPDATE assets SET status='UPLOADING',updated_at=now() WHERE id=$1",[r.asset_id]);
-        await this.audit(c,p,id,'MULTIPART_STARTED'); r.multipart_upload_id=upload; r.status='UPLOADING';
-      }
-      return safeUpload(r);
-    });
+        await this.audit(c,p,id,'MULTIPART_STARTED'); r.multipart_upload_id=upload; r.status='UPLOADING'; unused=false;
+        return safeUpload(r);
+      });
+    } finally {
+      // A concurrent start won, or the session changed: abort only the upload this call created.
+      if(unused) await this.storage.abortMultipart(claim.storage_object_key,upload).catch(()=>{});
+    }
   }
   async authorizePart(p: Principal,id: string,number: number,body: unknown) {
     await this.beta.upload(p);await this.beta.open('multipart');
@@ -228,8 +239,8 @@ export class UploadService {
       return this.storage.authorizePart(r.storage_object_key,r.multipart_upload_id,number,size,b.checksum_sha256 as string,ownerTestTTL(ttl));
     });
   }
-  private async reconcileParts(c: PoolClient,r: Record<string,any>) {
-    const actual=await this.storage.listParts(r.storage_object_key,r.multipart_upload_id);
+  // Validates storage parts (listed outside any transaction) against declared parts.
+  private async reconcileParts(c: PoolClient,r: Record<string,any>,actual: StoredPart[]) {
     const declared=(await c.query('SELECT * FROM upload_parts WHERE upload_session_id=$1 ORDER BY part_number',[r.id])).rows;
     const byNumber=new Map(declared.map(d=>[d.part_number,d]));
     const valid=[];
@@ -240,32 +251,65 @@ export class UploadService {
     }
     return valid.sort((a,b)=>a.partNumber-b.partNumber);
   }
+  // Re-locks and confirms the session still refers to the same incomplete storage upload.
+  private async sameMultipart(c: PoolClient,p: Principal,id: string,claim: Record<string,any>) {
+    await this.lock(c,p); const r=await this.owned(c,p,id); this.activeMultipart(r);
+    if(r.multipart_upload_id!==claim.multipart_upload_id || r.storage_object_key!==claim.storage_object_key) throw new ConflictException('Transfer changed');
+    return r;
+  }
   async parts(p: Principal,id: string) {
+    const claim=await this.db.transaction(async c=>{ await this.lock(c,p); const r=await this.owned(c,p,id); this.activeMultipart(r); return r; });
+    if(claim.completed_version_id || claim.status==='PROTECTED') return {completed:true,parts:[]};
+    if(!claim.multipart_upload_id) return {completed:false,parts:[]};
+    const actual=await this.storage.listParts(claim.storage_object_key,claim.multipart_upload_id);
     return this.db.transaction(async c=>{
-      await this.lock(c,p); const r=await this.owned(c,p,id); this.activeMultipart(r);
+      const r=await this.sameMultipart(c,p,id,claim);
       if(r.completed_version_id || r.status==='PROTECTED') return {completed:true,parts:[]};
-      if(!r.multipart_upload_id) return {completed:false,parts:[]};
-      const parts=await this.reconcileParts(c,r);
+      const parts=await this.reconcileParts(c,r,actual);
       return {completed:false,parts:parts.map(p=>({partNumber:p.partNumber,sizeBytes:p.sizeBytes}))};
     });
   }
   async completeMultipart(p: Principal,id: string) {
+    const claim=await this.db.transaction(async c=>{
+      await this.lock(c,p); await this.expire(c,p); const r=await this.owned(c,p,id); this.activeMultipart(r);
+      if(!r.completed_version_id && r.status!=='PROTECTED' && !r.multipart_upload_id) throw new ConflictException('Multipart not started');
+      return r;
+    });
+    if(claim.completed_version_id || claim.status==='PROTECTED') return safeUpload(claim);
+    // Recover a storage completion acknowledged before a crash, or finished by a
+    // concurrent request. Key is random and create-only; the version pin is immutable.
+    const completedVersion=async()=>{
+      try { const m=await this.storage.getObjectMetadata(claim.storage_object_key); return m.sizeBytes===Number(claim.expected_size_bytes) ? m.versionId : undefined; }
+      catch { return undefined; } // Missing object is expected until completion.
+    };
+    let version=await completedVersion();
+    if(!version) {
+      let actual:StoredPart[];
+      try { actual=await this.storage.listParts(claim.storage_object_key,claim.multipart_upload_id); }
+      catch(error) { version=await completedVersion(); if(!version) throw error; actual=[]; }
+      if(!version) {
+        const parts=await this.db.transaction(async c=>{
+          const r=await this.sameMultipart(c,p,id,claim);
+          if(r.completed_version_id || r.status==='PROTECTED') return null;
+          const parts=await this.reconcileParts(c,r,actual);
+          const count=Math.ceil(Number(r.expected_size_bytes)/Number(r.part_size_bytes));
+          if(parts.length!==count || parts.some((p,i)=>p.partNumber!==i+1) || parts.reduce((n,p)=>n+p.sizeBytes,0)!==Number(r.expected_size_bytes)) throw new ConflictException('Parts incomplete');
+          return parts;
+        });
+        if(parts) {
+          try { version=await this.storage.completeMultipart(claim.storage_object_key,claim.multipart_upload_id,parts); }
+          catch { version=await completedVersion(); if(!version) throw new ServiceUnavailableException('Storage unavailable'); }
+        }
+      }
+    }
     return this.db.transaction(async c=>{
       await this.lock(c,p); await this.expire(c,p); const r=await this.owned(c,p,id); this.activeMultipart(r);
-      if(r.completed_version_id || r.status==='PROTECTED') return safeUpload(r);
-      if(!r.multipart_upload_id) throw new ConflictException('Multipart not started');
-      // Recover storage completion acknowledged before a database/process crash.
-      // Key is random and create-only; version pin is immutable for all later verification.
-      let version:string|undefined;
-      try { const m=await this.storage.getObjectMetadata(r.storage_object_key); if(m.sizeBytes===Number(r.expected_size_bytes)) version=m.versionId; }
-      catch { /* Missing object is expected until completion. */ }
-      if(!version) {
-        const parts=await this.reconcileParts(c,r);
-        const count=Math.ceil(Number(r.expected_size_bytes)/Number(r.part_size_bytes));
-        if(parts.length!==count || parts.some((p,i)=>p.partNumber!==i+1) || parts.reduce((n,p)=>n+p.sizeBytes,0)!==Number(r.expected_size_bytes)) throw new ConflictException('Parts incomplete');
-        try { version=await this.storage.completeMultipart(r.storage_object_key,r.multipart_upload_id,parts); }
-        catch { throw new ServiceUnavailableException('Storage unavailable'); }
+      if(r.completed_version_id || r.status==='PROTECTED') {
+        if(version && r.completed_version_id && r.completed_version_id!==version) throw new ConflictException('Storage version conflict');
+        return safeUpload(r);
       }
+      if(!version) throw new ConflictException('Transfer changed');
+      if(r.multipart_upload_id!==claim.multipart_upload_id || r.storage_object_key!==claim.storage_object_key) throw new ConflictException('Transfer changed');
       await c.query("UPDATE upload_sessions SET status='UPLOADED',completed_version_id=$2 WHERE id=$1",[id,version]);
       await c.query("UPDATE assets SET status='UPLOADED',updated_at=now() WHERE id=$1",[r.asset_id]); await this.audit(c,p,id,'MULTIPART_COMPLETED');
       return safeUpload({...r,status:'UPLOADED'});

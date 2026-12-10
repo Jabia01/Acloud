@@ -101,18 +101,18 @@ export class AuthService {
   async authenticate(raw: string): Promise<Principal> {
     if (!/^[A-Za-z0-9_-]{43}$/.test(raw)) throw new UnauthorizedException('Authentication required');
     const hash = digest(raw);
-    const found = await this.db.query('SELECT user_id FROM sessions WHERE token_hash=$1', [hash]);
-    if (!found.rows[0]) throw new UnauthorizedException('Authentication required');
-    return this.db.transaction(async client => {
-      await this.lockUser(client, found.rows[0]!.user_id);
-      const result = await client.query(`SELECT s.id,s.user_id,s.device_id FROM sessions s
-        LEFT JOIN devices d ON d.id=s.device_id WHERE s.token_hash=$1 AND s.revoked_at IS NULL AND s.expires_at>now() AND (s.device_id IS NULL OR d.revoked_at IS NULL)`, [hash]);
-      const session = result.rows[0];
-      if (!session) throw new UnauthorizedException('Authentication required');
-      await client.query("UPDATE sessions SET last_seen_at=now() WHERE id=$1 AND last_seen_at<now()-interval '1 minute'", [session.id]);
-      if (session.device_id) await client.query("UPDATE devices SET last_seen_at=now() WHERE id=$1 AND last_seen_at<now()-interval '1 minute'", [session.device_id]);
-      return { userId: session.user_id, sessionId: session.id, deviceId: session.device_id };
-    });
+    // One read, no row lock: locking the user row here serialized every request of
+    // that user behind any slow locked operation. Handlers that mutate state still
+    // lock the user and re-check the session inside their own transaction.
+    const result = await this.db.query(`SELECT s.id,s.user_id,s.device_id FROM sessions s
+      JOIN users u ON u.id=s.user_id LEFT JOIN devices d ON d.id=s.device_id
+      WHERE s.token_hash=$1 AND s.revoked_at IS NULL AND s.expires_at>now() AND (s.device_id IS NULL OR d.revoked_at IS NULL)
+      AND u.status='ACTIVE' AND u.privacy_state='ACTIVE'`, [hash]);
+    const session = result.rows[0];
+    if (!session) throw new UnauthorizedException('Authentication required');
+    await this.db.query("UPDATE sessions SET last_seen_at=now() WHERE id=$1 AND last_seen_at<now()-interval '1 minute'", [session.id]);
+    if (session.device_id) await this.db.query("UPDATE devices SET last_seen_at=now() WHERE id=$1 AND last_seen_at<now()-interval '1 minute'", [session.device_id]);
+    return { userId: session.user_id, sessionId: session.id, deviceId: session.device_id };
   }
   async me(principal: Principal) {
     const result = await this.db.query('SELECT id,email,email_verified_at,status FROM users WHERE id=$1', [principal.userId]);

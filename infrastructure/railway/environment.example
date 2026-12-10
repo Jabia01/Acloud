@@ -43,6 +43,9 @@ TRUST_PROXY=false
 CLIENT_IP_FORWARD_SECRET=
 SECURE_COOKIES=true
 RATE_LIMIT_BACKEND=postgres
+# Connections per API or worker process (default 10, max 50). Keep the total of
+# all processes below the Supabase pooler limit.
+DATABASE_POOL_MAX=10
 RATE_LIMIT_KEY_SECRET=
 ADMIN_MFA_REQUIRED=true
 MFA_ENCRYPTION_KEY=

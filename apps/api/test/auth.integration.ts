@@ -71,6 +71,17 @@ describe('real PostgreSQL account security', { concurrency: false }, () => {
     assert.notEqual(users.rows[0].password_hash, password); safe(response.body, message('verify').token);
     assert.equal(mail.messages.filter(m => m.to === address && m.kind === 'verify').length, 1);
   });
+  test('authentication is not blocked by a long-held lock on the user row', async () => {
+    const token = (await login().expect(200)).body.sessionToken as string;
+    const holder = await pool.connect();
+    try {
+      await holder.query('BEGIN'); await holder.query('SELECT id FROM users WHERE id=$1 FOR UPDATE', [userId]);
+      // The statement timeout is 2 seconds; a locking guard would fail with 503 here.
+      await get('/me', token).expect(200);
+      await pool.query("UPDATE sessions SET revoked_at=now() WHERE token_hash=$1", [digest(token)]);
+      await get('/me', token).expect(401);
+    } finally { await holder.query('ROLLBACK').catch(() => {}); holder.release(); }
+  });
   test('password policy rejects short input without truncating long passwords', async () => {
     await post('/auth/register', { email: `short-${randomUUID()}@example.invalid`, password: 'x'.repeat(11) }).expect(400);
     const longAddress = `long-${randomUUID()}@example.invalid`; const long = '🔒'.repeat(100);
