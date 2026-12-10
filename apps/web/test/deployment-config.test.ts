@@ -22,3 +22,16 @@ for (const phase of [PHASE_PRODUCTION_BUILD, PHASE_PRODUCTION_SERVER]) {
     }
   });
 }
+
+test('image optimization endpoint stays disabled', () => {
+  const settings = {APP_ENV:'staging',WEB_ORIGIN:'https://web.generated.test',STAFF_ORIGIN:'https://staff.generated.test',API_BASE_URL:'https://api.generated.test',SECURE_COOKIES:'true',ADMIN_MFA_REQUIRED:'true'};
+  const saved = Object.fromEntries(Object.keys(settings).map(key => [key, process.env[key]]));
+  try {
+    Object.assign(process.env, settings);
+    assert.equal(configuration(PHASE_PRODUCTION_SERVER).images?.unoptimized, true);
+  } finally {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+  }
+});

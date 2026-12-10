@@ -10,6 +10,9 @@ const environmentFile = resolve(process.cwd(), '../../.env');
 
 const config: NextConfig = {
   poweredByHeader: false,
+  // The app never uses next/image. Disabling optimization removes the /_next/image
+  // endpoint, which has had unauthenticated RCE and DoS advisories.
+  images: { unoptimized: true },
   allowedDevOrigins: ['192.168.1.217','127.0.0.1','localhost'],
   logging: { incomingRequests: false },
   async headers() { return [{ source: '/:path*', headers: [
