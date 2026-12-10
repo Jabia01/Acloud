@@ -2,6 +2,7 @@ import {CanActivate,ExecutionContext,Inject,Injectable,HttpException,ServiceUnav
 import {createHmac,randomBytes,randomUUID} from 'node:crypto';
 import {DatabaseService} from '../database.service';
 import {limitSetting} from './config';
+import {clientIp} from './client-ip';
 export abstract class RateLimitStore{abstract consume(key:string,limit:number,windowSeconds:number):Promise<boolean>;}
 export class MemoryRateLimitStore extends RateLimitStore{
  private values=new Map<string,{count:number,end:number}>();
@@ -25,7 +26,7 @@ export class MemoryRateLimitStore extends RateLimitStore{
  constructor(@Inject(DistributedRateLimiter)private limiter:DistributedRateLimiter,@Inject(DatabaseService)private db:DatabaseService){}
  async canActivate(ctx:ExecutionContext){const r=ctx.switchToHttp().getRequest(),action=ctx.getClass().name+'.'+ctx.getHandler().name,prod=process.env.NODE_ENV==='production',auth=/login|register|forgot|reset|resend|challenge|redeem/i.test(action)||/^PrivacyController\.(request|export|cancel)$/.test(action),mutation=r.method!=='GET';
   const limit=limitSetting(auth?'AUTH_IP_LIMIT':mutation?'MUTATION_IP_LIMIT':'READ_IP_LIMIT',prod?(auth?30:mutation?120:600):5000);
-  try{await this.limiter.check(action+':ip',r.ip??'unknown',limit,auth?600:60);
+  try{await this.limiter.check(action+':ip',clientIp(r),limit,auth?600:60);
   if(typeof r.body?.email==='string')await this.limiter.check(action+':account',r.body.email.trim().toLowerCase(),prod?15:5000,600);
   if(typeof r.headers?.authorization==='string')await this.limiter.check(action+':session',r.headers.authorization,prod?(mutation?60:300):5000);
   return true;}catch(e){const code=e instanceof HttpException&&e.getStatus()===429?'RATE_LIMITED':'PROTECTION_UNAVAILABLE';try{await this.db.query('INSERT INTO metric_events(id,code) VALUES($1,$2)',[randomUUID(),code]);}catch{}throw e;}

@@ -2,6 +2,7 @@ import { CanActivate, ExecutionContext, HttpException, Inject, Injectable, Optio
 import { createHash, randomUUID } from 'node:crypto';
 import {DatabaseService} from '../database.service';
 import type { Request } from 'express';
+import {clientIp} from '../hardening/client-ip';
 
 @Injectable()
 export class AuthRateLimit implements CanActivate {
@@ -24,7 +25,7 @@ export class AuthRateLimit implements CanActivate {
     const action = context.getHandler().name;
     const limit = action === 'login' ? 30 : 10;
     const now = Date.now();
-    this.consume(`${action}:ip:${request.ip || 'unknown'}`, limit, now);
+    this.consume(`${action}:ip:${clientIp(request)}`, limit, now);
     if (typeof request.body?.email === 'string') {
       const identity = createHash('sha256').update(request.body.email.trim().toLowerCase()).digest('hex');
       this.consume(`${action}:account:${identity}`, action === 'login' ? 15 : 5, now);

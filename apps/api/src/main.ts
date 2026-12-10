@@ -4,6 +4,7 @@ import {BetaPolicy} from './beta/policy';
 import 'reflect-metadata';
 import {validateConfiguration} from './hardening/config';
 import {logEvent} from './hardening/logging';
+import {trustProxySetting} from './hardening/client-ip';
 import {randomUUID} from 'node:crypto';
 import {NestExpressApplication} from '@nestjs/platform-express';
 import { NestFactory } from '@nestjs/core';
@@ -18,7 +19,7 @@ async function bootstrap() {
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid API_PORT');
   const app = await NestFactory.create<NestExpressApplication>(AppModule, { logger: false, abortOnError: false, rawBody:true,bodyParser:false });
   app.getHttpAdapter().getInstance().disable('x-powered-by');
-  app.getHttpAdapter().getInstance().set('trust proxy',false);
+  app.getHttpAdapter().getInstance().set('trust proxy',trustProxySetting());
   app.useBodyParser('json',{limit:'64kb'});
   app.useBodyParser('urlencoded',{limit:'16kb',extended:false});
   app.useGlobalFilters(new SafeErrors(app.get(BetaErrorReporter)));

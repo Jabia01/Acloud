@@ -1,0 +1,38 @@
+{
+  "result": "PASS",
+  "at": "2026-12-10T16:37:11.082Z",
+  "scope": "local generated fixtures; concurrency five; deterministic provider; not B2 or hosted capacity guarantee",
+  "cohort": 25,
+  "metrics": {
+    "signin": {
+      "operations": 25,
+      "p95Ms": 563.37,
+      "maxMs": 573.17
+    },
+    "upload": {
+      "operations": 25,
+      "p95Ms": 71.03,
+      "maxMs": 89.32
+    },
+    "browse": {
+      "operations": 1000,
+      "p95Ms": 6.22,
+      "maxMs": 16.69
+    },
+    "worker": {
+      "operations": 100,
+      "p95Ms": 4.82,
+      "maxMs": 7.95
+    },
+    "admin": {
+      "operations": 25,
+      "p95Ms": 5.09,
+      "maxMs": 15.29
+    },
+    "alert": {
+      "operations": 10,
+      "p95Ms": 1.83,
+      "maxMs": 1.83
+    }
+  }
+}

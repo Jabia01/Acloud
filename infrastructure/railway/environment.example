@@ -35,7 +35,12 @@ WEB_ORIGIN=
 STAFF_ORIGIN=
 STAFF_RP_ID=
 CORS_ORIGINS=
+# false uses the socket address. Set to the number of reverse proxies in front of
+# the API (Railway's edge is normally 1) so per-IP limits see the real client.
 TRUST_PROXY=false
+# Shared with the Vercel web app (same value). Lets the API rate-limit browser
+# traffic per customer instead of per web server. 32+ random characters.
+CLIENT_IP_FORWARD_SECRET=
 SECURE_COOKIES=true
 RATE_LIMIT_BACKEND=postgres
 RATE_LIMIT_KEY_SECRET=

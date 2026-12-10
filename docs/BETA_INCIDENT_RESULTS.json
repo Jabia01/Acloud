@@ -1,0 +1,46 @@
+{
+  "result": "PASS",
+  "scope": "generated isolated PostgreSQL schema and deterministic storage/alert fixtures; no hosted paging acceptance",
+  "timeline": [
+    {
+      "event": "GENERATED_UPLOAD_RESERVED",
+      "at": "2026-12-10T16:37:02.753Z"
+    },
+    {
+      "event": "STORAGE_UNAVAILABLE",
+      "at": "2026-12-10T16:37:02.753Z"
+    },
+    {
+      "event": "MEMORY_ALERT_DELIVERED",
+      "at": "2026-12-10T16:37:02.763Z"
+    },
+    {
+      "event": "VERIFICATION_FAILED_WITHOUT_PROTECTION",
+      "at": "2026-12-10T16:37:02.782Z"
+    },
+    {
+      "event": "GENERATED_OPERATOR_PAUSED_UPLOADS",
+      "at": "2026-12-10T16:37:02.786Z"
+    },
+    {
+      "event": "STORAGE_RECOVERED",
+      "at": "2026-12-10T16:37:02.786Z"
+    },
+    {
+      "event": "DURABLE_WORKER_RETRY_VERIFIED",
+      "at": "2026-12-10T16:37:02.803Z"
+    },
+    {
+      "event": "GENERATED_INCIDENT_CLOSED",
+      "at": "2026-12-10T16:37:02.807Z"
+    },
+    {
+      "event": "GENERATED_WORKER_LEASE_EXPIRED",
+      "at": "2026-12-10T16:37:02.811Z"
+    },
+    {
+      "event": "RESTART_RECLAIMED_AND_FENCED_OLD_WORKER",
+      "at": "2026-12-10T16:37:02.815Z"
+    }
+  ]
+}

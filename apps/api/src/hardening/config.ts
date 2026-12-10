@@ -2,6 +2,7 @@ import {ownerPaymentTestConfiguration} from '../../../../infrastructure/railway/
 import {ownerReadOnlyConfiguration} from '../admin/owner-read-only';
 import {betaConfiguration} from '../beta/config';
 import {storageConfig} from '../uploads/storage-config';
+import {clientIpSecret,trustProxySetting} from './client-ip';
 export type Environment='development'|'test'|'staging'|'production';
 const sensitiveFlags=['ENABLE_FREE_UP_SPACE','DISPOSABLE_CLEANUP_CONTEXT','DEV_MAIL_ENABLED','DEV_PHOTOKIT_ENABLED','B2_LIVE_TEST_ENABLED','ALLOW_ADMIN_BOOTSTRAP','MOCK_BILLING_ENABLED','DEBUG_ENDPOINTS_ENABLED','ALLOW_LIVE_STORAGE_TESTS','CUSTOMER_REGISTRATION_ENABLED'];
 function required(e:NodeJS.ProcessEnv,name:string){const v=e[name];if(!v||v.length<16||/placeholder|change_me|example|local_dev|test_secret/i.test(v))throw new Error(`Unsafe production setting: ${name}`);return v;}
@@ -21,7 +22,8 @@ export function validateConfiguration(e:NodeJS.ProcessEnv=process.env){
   const db=new URL(e.DATABASE_URL!);if(!db.password||db.searchParams.get('sslmode')!=='verify-full'||!e.DATABASE_CA_FILE)throw new Error('Verified database TLS required');
   if(e.RATE_LIMIT_BACKEND!=='postgres'||e.SECURE_COOKIES!=='true'||e.ADMIN_MFA_REQUIRED!=='true')throw new Error('Production security controls required');
   const web=origin(e.WEB_ORIGIN),staff=origin(e.STAFF_ORIGIN);origin(e.API_PUBLIC_ORIGIN);
-  if(e.CORS_ORIGINS!==web||e.TRUST_PROXY!== 'false'||e.SENSITIVE_LOGGING==='true')throw new Error('Unsafe transport configuration');
+  if(e.CORS_ORIGINS!==web||e.TRUST_PROXY===undefined||e.SENSITIVE_LOGGING==='true')throw new Error('Unsafe transport configuration');
+  try{trustProxySetting(e);clientIpSecret(e);}catch{throw new Error('Unsafe transport configuration');}
   if(!e.STAFF_RP_ID||new URL(staff).hostname!==e.STAFF_RP_ID)throw new Error('Invalid staff RP ID');
   if(!e.SMTP_FROM||/[\r\n]/.test(e.SMTP_FROM))throw new Error('Production email sender required');
   if(e.EMAIL_PROVIDER==='resend'){const key=required(e,'RESEND_API_KEY');if(!/^re_[A-Za-z0-9_-]+$/.test(key))throw new Error('Resend sending key required');}

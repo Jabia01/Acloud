@@ -1,6 +1,7 @@
 import {cookies} from 'next/headers';
 import {SESSION_COOKIE,cookieOptions} from '../../../../lib/auth-proxy';
 import {upstreamDownloadPath,downloadNavigationAllowed,authorizeOriginalDownload,DownloadError} from '../../../../lib/media-download';
+import {apiFetcher} from '../../../../lib/client-ip';
 export const runtime='nodejs';
 const headers={'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff'};
 function failure(message:string,status:number){
@@ -15,7 +16,7 @@ export async function GET(request:Request,{params}:{params:Promise<{segments:str
  const store=await cookies(),token=store.get(SESSION_COOKIE)?.value;
  if(!token)return failure('Sign in again to download this file.',401);
  try{
-  const grant=await authorizeOriginalDownload({path,token,apiBase:process.env.API_BASE_URL||'http://127.0.0.1:3001',storageOrigin:process.env.PREVIEW_STORAGE_ORIGIN||'https://s3.eu-central-003.backblazeb2.com',signal:AbortSignal.any([request.signal,AbortSignal.timeout(10000)])});
+  const grant=await authorizeOriginalDownload({path,token,apiBase:process.env.API_BASE_URL||'http://127.0.0.1:3001',storageOrigin:process.env.PREVIEW_STORAGE_ORIGIN||'https://s3.eu-central-003.backblazeb2.com',signal:AbortSignal.any([request.signal,AbortSignal.timeout(10000)]),fetcher:apiFetcher(request.headers)});
   // Each explicit click obtains a fresh grant. File bytes go directly from private
   // storage to the browser, without Vercel buffering or a full-file size limit.
   return new Response(null,{status:303,headers:{...headers,Location:grant.url}});

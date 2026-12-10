@@ -1,6 +1,7 @@
 import { cookies } from 'next/headers';
 import { NextResponse } from 'next/server';
 import { SESSION_COOKIE, cookieOptions, publicLogin, sameOrigin } from '../../../../lib/auth-proxy';
+import { apiFetcher } from '../../../../lib/client-ip';
 
 const routes: Record<string, { method: string; path: string; private?: boolean }> = {
   register: { method: 'POST', path: '/auth/register' }, login: { method: 'POST', path: '/auth/login' }, logout: { method: 'POST', path: '/auth/logout', private: true },
@@ -27,7 +28,7 @@ async function handle(request: Request, context: Context) {
       if (Buffer.byteLength(body) > 16384) return NextResponse.json({ message: 'Invalid input' }, { status: 400 });
       JSON.parse(body);
     }
-    const upstream = await fetch(new URL(route.path, process.env.API_BASE_URL || 'http://127.0.0.1:3001'), { method: request.method, headers, body, cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(10000) });
+    const upstream = await apiFetcher(request.headers)(new URL(route.path, process.env.API_BASE_URL || 'http://127.0.0.1:3001'), { method: request.method, headers, body, cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(10000) });
     const data: unknown = await upstream.json();
     if (key === 'login' && upstream.ok) {
       const login = publicLogin(data);
