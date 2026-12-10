@@ -242,6 +242,19 @@ describe('real PostgreSQL account security', { concurrency: false }, () => {
     assert.deepEqual(known.body, absent.body); safe(known.body, message('reset').token);
     const row = (await pool.query('SELECT token_hash FROM password_reset_tokens WHERE user_id=$1', [userId])).rows[0]; assert.equal(row.token_hash, digest(message('reset').token));
   });
+  test('repeated forgot-password requests cannot kill a recent reset link; using one kills all', async () => {
+    await post('/auth/password/forgot', { email: address }).expect(202); const first = message('reset').token;
+    await post('/auth/password/forgot', { email: address }).expect(202); await post('/auth/password/forgot', { email: address }).expect(202);
+    const latest = message('reset').token;
+    assert.equal(Number((await pool.query('SELECT count(*) n FROM password_reset_tokens WHERE user_id=$1 AND used_at IS NULL', [userId])).rows[0].n), 3);
+    await post('/auth/password/forgot', { email: address }).expect(202);
+    assert.equal(Number((await pool.query('SELECT count(*) n FROM password_reset_tokens WHERE user_id=$1 AND used_at IS NULL', [userId])).rows[0].n), 3);
+    await post('/auth/password/reset', { token: first, password: randomUUID() }).expect(400);
+    const replacement = randomUUID().repeat(2);
+    await post('/auth/password/reset', { token: latest, password: replacement }).expect(200);
+    assert.equal(Number((await pool.query('SELECT count(*) n FROM password_reset_tokens WHERE user_id=$1 AND used_at IS NULL', [userId])).rows[0].n), 0);
+    password = replacement; await login().expect(200);
+  });
   test('expired reset fails and does not change password', async () => {
     await post('/auth/password/forgot', { email: address }).expect(202); const raw = message('reset').token;
     await pool.query("UPDATE password_reset_tokens SET expires_at=now()-interval '1 second' WHERE user_id=$1", [userId]);
