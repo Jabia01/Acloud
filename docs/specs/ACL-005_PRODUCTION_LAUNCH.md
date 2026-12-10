@@ -110,6 +110,29 @@ Reuse `beta_switches` names in production: `registration` (new), `uploads`,
 `multipart`, `restore`, `worker_*`. Flipping a switch needs admin MFA and is
 audited. Closing `registration` never affects existing accounts.
 
+## Deployment and operations changes
+
+- **Deploy wrapper.** `infrastructure/railway/start.mjs` `check()` refuses
+  anything except `APP_ENV=staging`. Add a production branch with its own
+  checks: production bucket and database bound by explicit expected names,
+  LIVE Paystack key only, no `BETA_*` or `OWNER_*` test profiles, migrator role
+  separate from runtime roles. Staging checks stay unchanged.
+- **Background jobs.** Every row in `durable_schedules` (migrations 010 and
+  015) defaults to `enabled=false`: maintenance, billing reconciliation (needed
+  for renewals), staff upload jobs, integrity sampling, audit forwarding,
+  observability/alerts and the deletion sweep, plus lifecycle retention.
+  Production enables them by an audited admin action, in this order:
+  observability, audit_forward, maintenance, integrity_sample, staff_uploads,
+  billing (once LIVE prices are active). `privacy_deletion` and
+  `lifecycle-retention` stay off until the DELETION gate and the approved
+  retention policy. The WORKERS gate requires the enabled set and the worker
+  heartbeat to be shown healthy.
+- **Production backups.** Only staging has a database backup workflow
+  (`.github/workflows/staging-backups.yml`). Production needs its own scheduled,
+  encrypted backups to a separate bucket with a separate key, plus a recorded
+  restore drill, before the BACKUP gate can pass. The deletion ledger and audit
+  volumes need independent backups too (DELETION gate).
+
 ## iOS app changes
 
 - The app must not show prices, plan names to buy, or links or wording that

@@ -37,6 +37,8 @@ bucket, key, sender domain, Paystack key or admin account.
 6. Back up the `/data/ledger` and `/data/audit` volumes independently; account
    deletion stays off until this exists and a deletion drill passes.
 7. Create staff admin accounts with MFA; no shared logins.
+7a. Enable background schedules in `durable_schedules` in the order given in
+   ACL-005 (all default to off). Renewals do not run until `billing` is on.
 8. Record each launch gate's evidence (see ACL-005) before setting
    `LAUNCH_ENABLED=true`.
 
