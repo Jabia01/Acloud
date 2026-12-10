@@ -34,3 +34,14 @@ test('CA provisioning refuses links and insecure paths without touching their co
  await assert.rejects(writeDatabaseCa(join(root,'linked'),'replacement'),/Unsafe config/);
  }finally{await rm(root,{recursive:true,force:true});}
 });
+
+// ACL-005 production wrapper.
+const productionFixture=()=>({NODE_ENV:'production',APP_ENV:'production',STORAGE_ENVIRONMENT:'production',STORAGE_PROVIDER:'backblaze_b2',B2_BUCKET_NAME:'generated-production',PRODUCTION_EXPECTED_BUCKET:'generated-production',DATABASE_URL:'postgresql://runtime@db.production-fixture.supabase.co/postgres?sslmode=verify-full',PRODUCTION_DATABASE_NAME:'postgres',PRODUCTION_DATABASE_HOST:'db.production-fixture.supabase.co',PRODUCTION_MIGRATION_ROLE:'migrator',PORT:'8080',BETA_ENABLED:'false'});
+test('bound production API accepted',()=>assert.equal(check(productionFixture(),'api'),true));
+test('production worker accepts LIVE billing',()=>assert.equal(check({...productionFixture(),BILLING_ENABLED:'true',PAYSTACK_ENVIRONMENT:'LIVE',PAYSTACK_SECRET_KEY:'sk_live_generated'},'worker'),true));
+for(const [name,changes] of [
+ ['staging storage',{STORAGE_ENVIRONMENT:'staging'}],['unbound bucket',{PRODUCTION_EXPECTED_BUCKET:'other'}],['missing bucket binding',{PRODUCTION_EXPECTED_BUCKET:undefined}],['staging bucket reused',{BETA_EXPECTED_BUCKET:'generated-production'}],
+ ['wrong database',{PRODUCTION_DATABASE_NAME:'other'}],['wrong database host',{PRODUCTION_DATABASE_HOST:'db.staging-fixture.supabase.co'}],['unverified TLS',{DATABASE_URL:'postgresql://runtime@db.production-fixture.supabase.co/postgres?sslmode=require'}],['local database',{DATABASE_URL:'postgresql://runtime@127.0.0.1/postgres?sslmode=verify-full'}],
+ ['test billing key',{BILLING_ENABLED:'true',PAYSTACK_ENVIRONMENT:'TEST',PAYSTACK_SECRET_KEY:'sk_test_generated'}],['beta mode',{BETA_ENABLED:'true'}],['owner payment test',{OWNER_PAYMENT_TEST_ENABLED:'true'}],['free up space',{ENABLE_FREE_UP_SPACE:'true'}],['runtime using migrator',{DATABASE_URL:'postgresql://migrator@db.production-fixture.supabase.co/postgres?sslmode=verify-full'}],
+] )test('production refuses '+name,()=>assert.throws(()=>check({...productionFixture(),...changes},'api')));
+test('production migration requires the bound migration role',()=>{assert.throws(()=>check(productionFixture(),'migrate'));assert.equal(check({...productionFixture(),DATABASE_URL:'postgresql://migrator@db.production-fixture.supabase.co/postgres?sslmode=verify-full'},'migrate'),true);});

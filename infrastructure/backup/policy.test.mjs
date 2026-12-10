@@ -9,3 +9,11 @@ test('retention touches only exact old backup versions and preserves current run
 
 import {restoreDue} from './policy.mjs';
 test('missing, malformed, future or overdue restore evidence triggers a drill',()=>{const now=Date.now();assert.equal(restoreDue({lastRestoreAt:new Date(now).toISOString()},now),false);for(const m of [null,{lastRestoreAt:'invalid'},{lastRestoreAt:new Date(now+3600000).toISOString()},{lastRestoreAt:new Date(now-31*DAY).toISOString()}])assert.equal(restoreDue(m,now),true);});
+
+test('production target needs explicit bindings that are not staging',async()=>{
+ const {targetBindings}=await import('./policy.mjs');
+ assert.equal(targetBindings({}).target,'staging');
+ const prod={BACKUP_TARGET:'production',BACKUP_BUCKET:'acloud-production-db-backups',BACKUP_PROJECT:'abcdefghij0123456789',BACKUP_HOST:'aws-1-eu-west-1.pooler.supabase.com'};
+ assert.deepEqual(targetBindings(prod),{target:'production',bucket:prod.BACKUP_BUCKET,project:prod.BACKUP_PROJECT,host:prod.BACKUP_HOST});
+ for(const patch of [{BACKUP_BUCKET:undefined},{BACKUP_PROJECT:'short'},{BACKUP_HOST:'db.example.com'},{BACKUP_BUCKET:'acloud-staging-db-backups'},{BACKUP_PROJECT:'klauhvklmxzvzvqcupyj'},{BACKUP_TARGET:'prod'}])assert.throws(()=>targetBindings({...prod,...patch}));
+});

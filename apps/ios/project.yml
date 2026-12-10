@@ -28,10 +28,12 @@ settings:
   configs:
     Debug:
       API_BASE_URL: https://api-staging.useacloud.com
+      WEB_BASE_URL: https://staging.useacloud.com
       STORAGE_ORIGIN: https://s3.eu-central-003.backblazeb2.com
       PRODUCT_DISPLAY_NAME: Acloud
     Release:
       API_BASE_URL: $(BETA_API_BASE_URL)
+      WEB_BASE_URL: $(BETA_WEB_BASE_URL)
       STORAGE_ORIGIN: $(BETA_STORAGE_ORIGIN)
       PRODUCT_BUNDLE_IDENTIFIER: $(BETA_BUNDLE_IDENTIFIER)
       DEVELOPMENT_TEAM: $(BETA_DEVELOPMENT_TEAM)
@@ -71,6 +73,7 @@ targets:
       properties:
         CFBundleDisplayName: $(PRODUCT_DISPLAY_NAME)
         APIBaseURL: $(API_BASE_URL)
+        WebBaseURL: $(WEB_BASE_URL)
         StorageOrigin: $(STORAGE_ORIGIN)
         DevelopmentSinglePhotoRestore: true
         DevelopmentSinglePhotoBackup: true

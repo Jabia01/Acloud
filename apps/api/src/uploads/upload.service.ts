@@ -1,7 +1,8 @@
+import {gatedRelease} from '../launch/config';
 import {originalDownloadName} from './download-name';
 import {savedThumbnailKey} from '../restore/saved-version';
 import {ownerTestConfigured,ownerTestAsset,ownerTestDownloadAsset,ownerTestBound,ownerTestTTL} from '../beta/owner-test';
-import {BetaPolicy} from '../beta/policy';import {betaConfiguration} from '../beta/config';
+import {BetaPolicy} from '../beta/policy';
 import {limitSetting} from '../hardening/config';
 import {EntitlementService} from '../billing/entitlement';
 import { BadRequestException, ForbiddenException, ConflictException, ServiceUnavailableException, GoneException, Inject, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
@@ -39,10 +40,10 @@ export class UploadService {
   }
   async create(p: Principal,input: UploadInput,idempotencyKey: string) {
     if(ownerTestConfigured()&&this.storage.identity().provider!=='backblaze_b2')throw new ForbiddenException('Private test provider unavailable');
-    if(betaConfiguration().enabled&&this.storage.identity().provider!=='backblaze_b2')throw new ForbiddenException('Accepted B2 provider required');
+    if(gatedRelease()&&this.storage.identity().provider!=='backblaze_b2')throw new ForbiddenException('Accepted B2 provider required');
     const deviceId=input.deviceId ?? (input.multipart ? p.deviceId : null);
     const row = await this.db.transaction(async c => {
-      if(betaConfiguration().enabled)await this.beta.lock(c);
+      if(gatedRelease())await this.beta.lock(c);
       await this.lock(c,p); await this.expire(c,p);
       await this.beta.upload(p,{...input,key:idempotencyKey} as UploadInput,c);
       if (deviceId && deviceId!==p.deviceId) throw new NotFoundException('Device unavailable');
@@ -68,7 +69,7 @@ export class UploadService {
         VALUES($1,$2,$3,$4,$5,'QUEUED',$6,$7,now()+($8 * interval '1 second'),$9,$10) RETURNING *`,[id,p.userId,assetId,idempotencyKey,input.requestHash,input.size,input.checksum,input.multipart ? sessionTTL() : uploadTTL(),input.multipart?'multipart':'single',input.multipart?partSize():null]);
       await this.audit(c,p,id,'CREATED'); return created.rows[0];
     });
-    if(betaConfiguration().enabled&&!await this.storage.isHealthy())throw new ServiceUnavailableException('Storage unavailable');
+    if(gatedRelease()&&!await this.storage.isHealthy())throw new ServiceUnavailableException('Storage unavailable');
     if (row.transfer_mode==='multipart') return {...safeUpload(row),authorization:null};
     if (['PROTECTED','VERIFYING','UPLOADED','CANCELLED','EXPIRED'].includes(row.status)) return {...safeUpload(row),authorization:null};
     const asset = await this.db.query('SELECT storage_object_key,storage_provider,storage_binding FROM assets WHERE id=$1 AND user_id=$2',[row.asset_id,p.userId]);
