@@ -3,6 +3,7 @@ import UploadFoundation
 
 // Persistent system tasks carry opaque queue IDs. Queue never serializes authorization.
 public final class PartURLSessionTransport:NSObject,PartTransport,URLSessionTaskDelegate,@unchecked Sendable {
+ public static let partResourceTimeout:TimeInterval=60*60
  private let origin:URL;private let background:Bool;private let cellular:Bool;private let identifier:String
  public var keepsTransfersDuringConnectionLoss:Bool {background}
  public static func sessionIdentifier(bundleIdentifier:String)->String {
@@ -27,7 +28,10 @@ public final class PartURLSessionTransport:NSObject,PartTransport,URLSessionTask
   #endif
   c.waitsForConnectivity=background
   c.httpCookieStorage=nil;c.urlCredentialStorage=nil;c.urlCache=nil;c.allowsCellularAccess=cellular
-  c.allowsConstrainedNetworkAccess=false;c.allowsExpensiveNetworkAccess=cellular;c.timeoutIntervalForResource=300
+  c.allowsConstrainedNetworkAccess=false;c.allowsExpensiveNetworkAccess=cellular
+  // One 8 MiB part can take far longer than five minutes on a weak connection. Storage checks
+  // the signed URL's expiry when the request starts, so a long transfer stays authorized.
+  c.timeoutIntervalForResource=PartURLSessionTransport.partResourceTimeout
   c.httpMaximumConnectionsPerHost=4
   return URLSession(configuration:c,delegate:self,delegateQueue:nil)
  }

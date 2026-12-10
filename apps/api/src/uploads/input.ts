@@ -1,4 +1,4 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, PayloadTooLargeException } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import { uuid } from '../auth/input';
 export interface UploadInput { mediaType: 'image'|'video'|'test'; size: number; checksum: string; deviceId: string|null; libraryId?: string|null; multipart: boolean; requestHash: string }
@@ -8,7 +8,12 @@ export function setting(name: string, fallback: number, maximum: number): number
   return value;
 }
 export const maxUploadBytes = () => setting('UPLOAD_MAX_BYTES',5*1024*1024,5*1024*1024);
-export const maxMultipartBytes = () => setting('MULTIPART_MAX_BYTES',1024*1024*1024,10*1024*1024*1024);
+// Matches the iOS client's 10 GiB per-resource limit. A lower configured value is
+// reported as FILE_TOO_LARGE so the app can say why instead of retrying.
+export const maxMultipartBytes = () => setting('MULTIPART_MAX_BYTES',10*1024*1024*1024,10*1024*1024*1024);
+export function fileTooLarge(maximumBytes: number) {
+  return new PayloadTooLargeException({message:'This file is larger than Acloud can back up.',code:'FILE_TOO_LARGE',maximumBytes});
+}
 export const partSize = () => { const n=setting('MULTIPART_PART_BYTES',8*1024*1024,64*1024*1024); if(n<5*1024*1024) throw new Error('Part size too small'); return n; };
 export const sessionTTL = () => setting('MULTIPART_SESSION_SECONDS',7*24*3600,7*24*3600);
 export const maximumUploadAuthorizationSeconds=300;
@@ -21,9 +26,11 @@ export function uploadInput(value: unknown): UploadInput {
   // Reject filenames, object keys, protection state and arbitrary provider options.
   if (Object.keys(b).some(k => !['media_type','expected_size_bytes','checksum_sha256','device_id','multipart','library_id'].includes(k))) throw new BadRequestException('Invalid upload request');
   if (!['image','video','test'].includes(String(b.media_type)) || typeof b.media_type !== 'string' ||
-      !Number.isSafeInteger(b.expected_size_bytes) || Number(b.expected_size_bytes) <= 0 || Number(b.expected_size_bytes) > (b.multipart === true ? maxMultipartBytes() : maxUploadBytes()) ||
+      !Number.isSafeInteger(b.expected_size_bytes) || Number(b.expected_size_bytes) <= 0 ||
       typeof b.checksum_sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(b.checksum_sha256)) throw new BadRequestException('Invalid upload request');
   if (b.multipart !== undefined && typeof b.multipart !== 'boolean') throw new BadRequestException('Invalid upload request');
+  const maximum=b.multipart === true ? maxMultipartBytes() : maxUploadBytes();
+  if (Number(b.expected_size_bytes) > maximum) throw b.multipart === true ? fileTooLarge(maximum) : new BadRequestException('Invalid upload request');
   const mediaType = b.media_type as UploadInput['mediaType'];
   const size = Number(b.expected_size_bytes); const checksum = b.checksum_sha256;
   const deviceId = b.device_id === undefined || b.device_id === null ? null : uuid(b.device_id);

@@ -172,8 +172,11 @@ export class UploadService {
         await c.query("UPDATE assets SET status='CANCELLED',updated_at=now() WHERE id=$1",[r.asset_id]);
         await c.query("UPDATE upload_sessions SET status='CANCELLED',verification_lease=NULL,verification_lease_until=NULL,expires_at=LEAST(expires_at,now()+$2*interval '1 second') WHERE id=$1",[id,maximumUploadAuthorizationSeconds+60]);
         await this.audit(c,p,id,'CANCELLED');
+        // A completed multipart upload can no longer accept parts, so no issued PUT
+        // permission can add bytes: release its reservation now rather than later.
+        if(r.transfer_mode==='multipart'&&r.completed_version_id){await c.query('UPDATE upload_sessions SET expires_at=now() WHERE id=$1',[id]);await this.expire(c,p);}
       }
-      // Hold quota until every previously issued PUT permission has expired, plus
+      // Otherwise hold quota until every previously issued PUT permission has expired, plus
       // a clock allowance. Do not keep a cancelled multipart reservation for seven days.
       return safeUpload((await c.query('SELECT * FROM upload_sessions WHERE id=$1',[id])).rows[0]);
     });
