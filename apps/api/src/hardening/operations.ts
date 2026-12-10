@@ -21,7 +21,7 @@ export class PrivacyController{
  @Get('exports/:id/manifest') @UseGuards(SessionGuard)manifest(@Req()r:AuthRequest,@Param('id')id:string){return this.exports.result(r.principal,id,true);}
  @Get('exports/:id') @UseGuards(SessionGuard)result(@Req()r:AuthRequest,@Param('id')id:string){return this.privacy.exportResult(r.principal,id);}
 }
-@Controller('internal/operations') @UseGuards(AdminGuard) @UseInterceptors(AuthNoStore)
+@Controller('internal/operations') @UseGuards(AdminGuard,AdminRateLimit) @UseInterceptors(AuthNoStore)
 export class OperationsController{
  constructor(@Inject(ObservabilityService)private obs:ObservabilityService,@Inject(AdminService)private admin:AdminService,@Inject(DatabaseService)private db:DatabaseService){}
  @Get('metrics')async metrics(@Req()r:AdminRequest){await this.db.transaction(async c=>{await this.admin.authorize(c,r.admin,'system');});return this.obs.metrics();}

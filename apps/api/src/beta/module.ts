@@ -3,7 +3,7 @@ import {ownerReadOnlyConfiguration,allowOwnerReadOnlyRequest} from '../admin/own
 import {ownerTestConfigured} from './owner-test';
 import {UploadModule} from '../uploads/upload.module';
 import {BetaErrorReporter,ErrorSink,PendingErrorSink} from './errors';
-import {Body,Controller,Get,Global,Inject,Module,Param,Post,Req,UseGuards,UseInterceptors,HttpCode,CanActivate,ExecutionContext,Injectable,ForbiddenException} from '@nestjs/common';import {APP_GUARD} from '@nestjs/core';import {createHash} from 'node:crypto';import {DatabaseService} from '../database.service';import {AuthModule} from '../auth/auth.module';import {SessionGuard,type AuthRequest} from '../auth/session.guard';import {AuthNoStore} from '../auth/safe-errors';import {AdminModule} from '../admin/module';import {AdminGuard,type AdminRequest} from '../admin/guard';import {PasswordService} from '../auth/password.service';import {BetaPolicy} from './policy';import {BetaService} from './service';import {betaConfiguration,supportedVersion} from './config';
+import {Body,Controller,Get,Global,Inject,Module,Param,Post,Req,UseGuards,UseInterceptors,HttpCode,CanActivate,ExecutionContext,Injectable,ForbiddenException} from '@nestjs/common';import {APP_GUARD} from '@nestjs/core';import {createHash} from 'node:crypto';import {DatabaseService} from '../database.service';import {AuthModule} from '../auth/auth.module';import {SessionGuard,type AuthRequest} from '../auth/session.guard';import {AuthNoStore} from '../auth/safe-errors';import {AdminModule} from '../admin/module';import {AdminGuard,AdminRateLimit,type AdminRequest} from '../admin/guard';import {PasswordService} from '../auth/password.service';import {BetaPolicy} from './policy';import {BetaService} from './service';import {betaConfiguration,supportedVersion} from './config';
 @Injectable()export class BetaRequestGuard implements CanActivate{
  constructor(@Inject(BetaPolicy)private policy:BetaPolicy,@Inject(DatabaseService)private db:DatabaseService){}
  async canActivate(ctx:ExecutionContext){const cfg=betaConfiguration();const r=ctx.switchToHttp().getRequest(),method=r.method as string;let path:string;try{path=decodeURIComponent(String(r.path)).toLowerCase().replace(/\/+$/,'')||'/';}catch{throw new ForbiddenException();}if(path.startsWith('/internal/')){const owner=ownerReadOnlyConfiguration();if(owner){await allowOwnerReadOnlyRequest(this.db,r,method,path,owner);return true;}}if(!cfg.enabled){if(process.env.NODE_ENV==='production'&&process.env.APP_ENV==='staging'){if(method==='POST'&&path.startsWith('/uploads')){
@@ -35,7 +35,7 @@ import {Body,Controller,Get,Global,Inject,Module,Param,Post,Req,UseGuards,UseInt
  @Post('acknowledge')@UseGuards(SessionGuard)ack(@Req()r:AuthRequest,@Body()b:unknown){return this.beta.acknowledge(r.principal,b);}
  @Post('feedback')@HttpCode(202)@UseGuards(SessionGuard)feedback(@Req()r:AuthRequest,@Body()b:unknown){return this.beta.feedback(r.principal,b);}
 }
-@Controller('internal/beta')@UseGuards(AdminGuard)@UseInterceptors(AuthNoStore)export class BetaAdminController{
+@Controller('internal/beta')@UseGuards(AdminGuard,AdminRateLimit)@UseInterceptors(AuthNoStore)export class BetaAdminController{
  constructor(@Inject(BetaService)private beta:BetaService){}
  @Get('dashboard')dashboard(@Req()r:AdminRequest){return this.beta.dashboard(r.admin);}
  @Get('invites')invites(@Req()r:AdminRequest){return this.beta.invites(r.admin);}
