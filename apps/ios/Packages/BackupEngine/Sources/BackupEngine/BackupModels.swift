@@ -24,7 +24,7 @@ public enum BackupState: String, Codable, Sendable, CaseIterable {
   }
  }
 }
-public enum BackupFailure: Error, Equatable { case deviceSpace, cloudQuota, storage, staleWrite, illegalTransition, missing, sourceChanged, waitingForOriginal, inaccessible, unsupported, policy, authorization, http(Int), retryLimit }
+public enum BackupFailure: Error, Equatable { case deviceSpace, cloudQuota, storage, staleWrite, illegalTransition, missing, sourceChanged, waitingForOriginal, inaccessible, unsupported, policy, authorization, http(Int), retryLimit, fileTooLarge, verificationFailed }
 public struct BackupItem: Codable, Sendable, Identifiable {
  public let id: UUID
  public let libraryID: UUID
@@ -92,7 +92,9 @@ public struct BackupPolicy: Sendable {
 }
 public struct RetryPolicy: Sendable {
  public let maximumAttempts: Int
- public init(maximumAttempts: Int = 8) { self.maximumAttempts=maximumAttempts }
+ // Twelve attempts back off to the one-hour cap, so a provider outage of about two
+ // hours is retried automatically. Lost connectivity never consumes these attempts.
+ public init(maximumAttempts: Int = 12) { self.maximumAttempts=maximumAttempts }
  public func delay(attempt: Int, random: Double = Double.random(in: 0...1)) -> TimeInterval {
   min(3600, 2 * pow(2, Double(max(0,min(attempt-1,20))))) * (0.5 + min(1,max(0,random))*0.5)
  }
@@ -104,6 +106,12 @@ public struct RetryPolicy: Sendable {
   }
   if let e=error as? URLError { return [.timedOut,.cannotFindHost,.cannotConnectToHost,.networkConnectionLost,.notConnectedToInternet,.dnsLookupFailed,.resourceUnavailable].contains(e.code) }
   return false
+ }
+ // Slow or interrupted mobile connections: wait and try again for as long as it takes,
+ // without turning the backup into a permanent failure.
+ public func isConnectivity(_ error: Error) -> Bool {
+  guard let e=error as? URLError else { return false }
+  return [.timedOut,.cannotFindHost,.cannotConnectToHost,.networkConnectionLost,.notConnectedToInternet,.dnsLookupFailed,.internationalRoamingOff,.dataNotAllowed,.callIsActive].contains(e.code)
  }
 }
 public struct MultipartSession: Decodable, Sendable {
@@ -160,6 +168,8 @@ public extension BackupFailure {
   case .staleWrite: return "QUEUE_UPDATE_CONFLICT"
   case .illegalTransition: return "QUEUE_STATE_CONFLICT"
   case .retryLimit: return "RETRY_LIMIT"
+  case .fileTooLarge: return "FILE_TOO_LARGE"
+  case .verificationFailed: return "VERIFICATION_FAILED"
   }
  }
 }
@@ -170,6 +180,7 @@ extension BackupFailure {
  static func responseFailure(status:Int,body:Data)->BackupFailure {
   struct Problem:Decodable{let code:String}
   if status==409,body.count<=4096,let problem=try? JSONDecoder().decode(Problem.self,from:body),problem.code=="CLOUD_QUOTA_EXCEEDED"{return .cloudQuota}
+  if status==413,body.count<=4096,let problem=try? JSONDecoder().decode(Problem.self,from:body),problem.code=="FILE_TOO_LARGE"{return .fileTooLarge}
   return .http(status)
  }
 }

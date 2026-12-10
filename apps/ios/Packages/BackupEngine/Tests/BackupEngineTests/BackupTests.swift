@@ -10,8 +10,8 @@ private func asset(_ id:UUID,status:String,size:Int) throws -> ServerAsset {
 }
 private actor TestAPI:MultipartAPI {
  let id=UUID(),assetID=UUID();var phase:RemoteAssetStatus = .queued;var size=0;var accepted:[CompletedPart]=[]
- var createdKeys:[UUID]=[];var rejectedPart:Int?;var createError:BackupFailure?;var creates=0;var completed=false;var verificationUnavailable=false;var cancelled=false;var authorizations=0;var cancellationUnavailable=false
- func create(_ item:BackupItem) throws -> MultipartSession {creates+=1;createdKeys.append(item.uploadKey);if let createError{throw createError};size=item.expectedSizeBytes!;return response()}
+ var createdKeys:[UUID]=[];var rejectedPart:Int?;var createError:BackupFailure?;var creates=0;var completed=false;var verificationUnavailable=false;var cancelled=false;var authorizations=0;var cancellationUnavailable=false;var verificationRejected=false
+ func create(_ item:BackupItem) throws -> MultipartSession {creates+=1;let fresh=creates>1 && !createdKeys.contains(item.uploadKey);createdKeys.append(item.uploadKey);if let createError{throw createError};if fresh{phase = .queued;completed=false;accepted=[]};size=item.expectedSizeBytes!;return response()}
  func response() -> MultipartSession {MultipartSession(id:id,assetId:assetID,status:phase,partSizeBytes:5*1024*1024)}
  func status(_ id:UUID) -> MultipartSession{response()}
  func start(_ id:UUID) -> MultipartSession{phase = .uploading;return response()}
@@ -22,7 +22,7 @@ private actor TestAPI:MultipartAPI {
   return try JSONDecoder().decode(UploadAuthorization.self,from:JSONSerialization.data(withJSONObject:["method":"PUT","url":"https://storage.example.invalid/part","headers":["content-length":String(size)],"expiresAt":"2099-01-01T00:00:00.000Z"]))
  }
  func complete(_ id:UUID) -> MultipartSession{completed=true;phase = .uploaded;return response()}
- func verify(_ id:UUID) throws -> MultipartSession{if verificationUnavailable{throw BackupFailure.http(503)};phase = .protected;return response()}
+ func verify(_ id:UUID) throws -> MultipartSession{if verificationUnavailable{throw BackupFailure.http(503)};if verificationRejected{phase = .failed;return MultipartSession(id:id,assetId:assetID,status:.failed,errorCode:"CHECKSUM_MISMATCH")};phase = .protected;return response()}
  func asset(_ id:UUID) throws -> ServerAsset{try BackupEngineTests.remote(assetID,status:phase.rawValue,size:size)}
  func cancel(_ id:UUID)throws{if cancellationUnavailable{throw BackupFailure.http(503)};cancelled=true;phase = .cancelled}
  func expireSignIn(onPart part:Int?){rejectedPart=part}
@@ -30,6 +30,8 @@ private actor TestAPI:MultipartAPI {
  func failCancellation(_ value:Bool){cancellationUnavailable=value}
  func accept(_ number:Int,size:Int){accepted.removeAll{$0.partNumber==number};accepted.append(CompletedPart(partNumber:number,sizeBytes:size))}
  func failVerification(_ value:Bool){verificationUnavailable=value}
+ func rejectVerification(_ value:Bool){verificationRejected=value}
+ func expireSession(){phase = .expired}
  func forceProtected(size:Int){self.size=size;phase = .protected;completed=true}
 }
 private actor TestTransport:PartTransport {
@@ -465,11 +467,48 @@ final class BackupEngineTests:XCTestCase {
  func testPermanentErrorDoesNotRapidRetryAndRetryLimitStops() async throws {
   let(q,_,api,t,item,files,d)=try await fixture(bytes:100)
   let e=BackupCoordinator(queue:q,api:api,transport:t,preparer:GeneratedResourcePreparer(sourceDirectory:d.appendingPathComponent("source"),files:files),files:files,retry:RetryPolicy(maximumAttempts:2));try await e.setNetwork(NetworkSnapshot())
-  await t.configure(fail:1);do{try await e.run(item.id)}catch{}
+  await t.configure(fail:1,expired:true);do{try await e.run(item.id)}catch{}
   let first=try await q.read(item.id)!;XCTAssertEqual(first.state,.failedRetryable);XCTAssertNotNil(first.nextRetryAt)
   try await e.run(item.id);let calls=await t.numbers;XCTAssertEqual(calls,[1])
-  var due=first;due.nextRetryAt=Date(timeIntervalSince1970:0);_=try await q.save(due);await t.configure(fail:1);do{try await e.run(item.id)}catch{}
+  var due=first;due.nextRetryAt=Date(timeIntervalSince1970:0);_=try await q.save(due);await t.configure(fail:1,expired:true);do{try await e.run(item.id)}catch{}
   let permanent=try await q.read(item.id);XCTAssertEqual(permanent?.state,.failedPermanent);try await e.run(item.id);let final=await t.numbers;XCTAssertEqual(final,[1,1])
+  // The permanent failure ends the server attempt so its reserved space is released now.
+  let cancelled=await api.cancelled;XCTAssertTrue(cancelled);XCTAssertNil(permanent?.sessionID);XCTAssertNotEqual(permanent?.uploadKey,item.uploadKey)
+  try await e.retryFailed(item.id);try await e.run(item.id);let retried=try await q.read(item.id);XCTAssertEqual(retried?.state,.protected)
+ }
+ func testLostConnectionNeverExhaustsRetriesOrBecomesPermanent() async throws {
+  let(q,_,api,t,item,files,d)=try await fixture(bytes:100)
+  let e=BackupCoordinator(queue:q,api:api,transport:t,preparer:GeneratedResourcePreparer(sourceDirectory:d.appendingPathComponent("source"),files:files),files:files,retry:RetryPolicy(maximumAttempts:2));try await e.setNetwork(NetworkSnapshot())
+  await t.configure(fail:1,times:5)
+  for _ in 0..<4 {
+   do{try await e.run(item.id);XCTFail()}catch{}
+   var waiting=try await q.read(item.id)!;XCTAssertEqual(waiting.state,.failedRetryable);XCTAssertEqual(waiting.retryCount,0);XCTAssertEqual(waiting.lastErrorCode,"NETWORK_-1005");XCTAssertNotNil(waiting.sessionID)
+   waiting.nextRetryAt=Date(timeIntervalSince1970:0);_=try await q.save(waiting)
+  }
+  let cancelled=await api.cancelled;XCTAssertFalse(cancelled)
+  await t.configure(fail:nil);try await e.run(item.id);let done=try await q.read(item.id);XCTAssertEqual(done?.state,.protected)
+ }
+ func testFailedVerificationStartsAFreshUploadAttemptAutomatically() async throws {
+  let(q,e,api,t,item,_,_)=try await fixture(bytes:100);await api.rejectVerification(true)
+  do{try await e.run(item.id);XCTFail()}catch{XCTAssertEqual(error as? BackupFailure,.verificationFailed)}
+  var failed=try await q.read(item.id)!
+  XCTAssertEqual(failed.state,.failedRetryable);XCTAssertEqual(failed.lastErrorCode,"VERIFICATION_FAILED");XCTAssertNil(failed.sessionID);XCTAssertNotEqual(failed.uploadKey,item.uploadKey)
+  let cancelled=await api.cancelled,parts=try await q.parts(item.id);XCTAssertTrue(cancelled,"the failed attempt is cancelled to release its space");XCTAssertTrue(parts.isEmpty)
+  await api.rejectVerification(false);failed.nextRetryAt=Date(timeIntervalSince1970:0);_=try await q.save(failed);try await e.run(item.id)
+  let done=try await q.read(item.id),keys=await api.createdKeys,numbers=await t.numbers
+  XCTAssertEqual(done?.state,.protected);XCTAssertEqual(Set(keys).count,2);XCTAssertEqual(numbers,[1,1])
+ }
+ func testExpiredUploadWindowStartsAFreshAttemptAutomatically() async throws {
+  let(q,e,api,t,item,_,_)=try await fixture(bytes:100);await t.configure(fail:1,expired:true)
+  do{try await e.run(item.id);XCTFail()}catch{}
+  var waiting=try await q.read(item.id)!;XCTAssertNotNil(waiting.sessionID)
+  await api.expireSession();waiting.nextRetryAt=Date(timeIntervalSince1970:0);_=try await q.save(waiting)
+  do{try await e.run(item.id);XCTFail()}catch{XCTAssertEqual(error as? BackupFailure,.http(410))}
+  var expired=try await q.read(item.id)!
+  XCTAssertEqual(expired.state,.failedRetryable);XCTAssertEqual(expired.lastErrorCode,"SESSION_EXPIRED");XCTAssertNil(expired.sessionID);XCTAssertNotEqual(expired.uploadKey,item.uploadKey)
+  let cancelled=await api.cancelled;XCTAssertFalse(cancelled,"an expired attempt needs no cancel call")
+  expired.nextRetryAt=Date(timeIntervalSince1970:0);_=try await q.save(expired);try await e.run(item.id)
+  let done=try await q.read(item.id),keys=await api.createdKeys;XCTAssertEqual(done?.state,.protected);XCTAssertEqual(Set(keys).count,2)
  }
  func testUploadedUnverifiedStartupNeedsNoLocalOriginal() async throws {
   let(q,e,api,t,item,_,d)=try await fixture(bytes:100);await api.failVerification(true);do{try await e.run(item.id)}catch{}

@@ -27,6 +27,8 @@ export class SafeErrors implements ExceptionFilter {
     const quota=status===409&&detail&&typeof detail==='object'&&'code' in detail&&detail.code==='CLOUD_QUOTA_EXCEEDED'?detail as Record<string,unknown>:null;
     const fields:Record<string,unknown>={message};
     if(quota){fields.code='CLOUD_QUOTA_EXCEEDED';for(const key of ['requiredBytes','availableBytes'])if(Number.isSafeInteger(quota[key])&&Number(quota[key])>=0)fields[key]=quota[key];}
+    const tooLarge=status===413&&detail&&typeof detail==='object'&&'code' in detail&&detail.code==='FILE_TOO_LARGE'?detail as Record<string,unknown>:null;
+    if(tooLarge){fields.code='FILE_TOO_LARGE';if(Number.isSafeInteger(tooLarge.maximumBytes)&&Number(tooLarge.maximumBytes)>0)fields.maximumBytes=tooLarge.maximumBytes;}
     response.status(status).json(fields);
   }
 }

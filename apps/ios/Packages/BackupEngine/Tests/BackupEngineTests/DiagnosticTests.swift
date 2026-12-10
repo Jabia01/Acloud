@@ -9,6 +9,19 @@ final class DiagnosticTests:XCTestCase {
   XCTAssertEqual(BackupFailure.authorization.diagnosticCode,"AUTHORIZATION_UNAVAILABLE")
   XCTAssertEqual(BackupFailure.unsupported.diagnosticCode,"UNSUPPORTED_MEDIA")
   XCTAssertEqual(BackupFailure.sourceChanged.diagnosticCode,"SOURCE_CHANGED")
+  XCTAssertEqual(BackupFailure.fileTooLarge.diagnosticCode,"FILE_TOO_LARGE")
+  XCTAssertEqual(BackupFailure.verificationFailed.diagnosticCode,"VERIFICATION_FAILED")
+ }
+ func testOversizedFileIsSpecificAndNotRetried() {
+  let body=Data("{\"code\":\"FILE_TOO_LARGE\",\"maximumBytes\":1073741824}".utf8)
+  XCTAssertEqual(BackupFailure.responseFailure(status:413,body:body),.fileTooLarge)
+  XCTAssertEqual(BackupFailure.responseFailure(status:413,body:Data("{}".utf8)),.http(413))
+  XCTAssertFalse(RetryPolicy().retryable(BackupFailure.fileTooLarge))
+ }
+ func testConnectivityErrorsAreSeparatedFromTheAttemptBudget() {
+  let r=RetryPolicy();XCTAssertEqual(r.maximumAttempts,12)
+  for code in [URLError.Code.timedOut,.networkConnectionLost,.notConnectedToInternet,.cannotConnectToHost]{XCTAssertTrue(r.isConnectivity(URLError(code)))}
+  XCTAssertFalse(r.isConnectivity(BackupFailure.http(503)));XCTAssertFalse(r.isConnectivity(URLError(.badServerResponse)))
  }
 }
 
