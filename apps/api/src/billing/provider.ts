@@ -5,7 +5,8 @@ export type Price={amount_minor:string;currency:string;provider_plan_code:string
 export type VerifiedPayment={id:string;reference:string;status:string;amount:number;currency:string;customerCode:string;paidAt:string;authorization?:string;domain:string};
 export type ProviderSubscription={code:string;customerCode:string;planCode:string;status:string;nextPaymentDate:string|null;invoiceReferences?:string[]};
 export abstract class BillingProvider {
- abstract createCustomer(userId:string,email:string):Promise<string>;
+ /** unclaimed(code) must be true only when no local account maps to that provider customer. */
+ abstract createCustomer(userId:string,email:string,unclaimed?:(code:string)=>Promise<boolean>):Promise<string>;
  abstract initializeCheckout(email:string,reference:string,price:Price):Promise<string>;
  abstract verifyTransaction(reference:string):Promise<VerifiedPayment>;
  abstract createSubscription(customer:string,price:Price,start:Date,authorization?:string):Promise<ProviderSubscription>;
@@ -28,10 +29,14 @@ export class PaystackBillingProvider extends BillingProvider {
  // Verifying signatures and reading or stopping existing payments must keep working
  // while new checkouts are paused, or renewals, failures and cancellations are lost.
  private settlementKey(){const key=paystackSettlementKey();if(!key)throw new ServiceUnavailableException('Billing unavailable');return key;}
- private async request(path:string,body?:unknown,settlement=false){try{const r=await fetch(`https://api.paystack.co${path}`,{method:body?'POST':'GET',headers:{Authorization:`Bearer ${settlement?this.settlementKey():this.key()}`,'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{}),redirect:'error',signal:AbortSignal.timeout(8000)});const value=await r.json() as any;if(!r.ok||value.status!==true )throw new Error();return value.data??{};}catch{throw new ServiceUnavailableException('Billing provider unavailable');}}
- async createCustomer(userId:string,email:string){
+ private async request(path:string,body?:unknown,settlement=false,method?:'PUT'){try{const r=await fetch(`https://api.paystack.co${path}`,{method:method??(body?'POST':'GET'),headers:{Authorization:`Bearer ${settlement?this.settlementKey():this.key()}`,'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{}),redirect:'error',signal:AbortSignal.timeout(8000)});const value=await r.json() as any;if(!r.ok||value.status!==true )throw new Error();return value.data??{};}catch{throw new ServiceUnavailableException('Billing provider unavailable');}}
+ async createCustomer(userId:string,email:string,unclaimed?:(code:string)=>Promise<boolean>){
   // Existing email is only a lookup hint. Ownership metadata must match before reuse.
   let existing:any=null;try{existing=await this.request(`/customer/${encodeURIComponent(email)}`);}catch{/* A create failure remains a safe retry, never ownership by email alone. */}
+  // A customer with that email but no or foreign ownership (made in the dashboard, or left by a failed
+  // earlier attempt) is claimed only when no local account maps to it; otherwise checkout stays refused.
+  if(existing&&typeof existing.customer_code==='string'&&/^CUS_[A-Za-z0-9]+$/.test(existing.customer_code)&&existing.metadata?.account_id!==userId&&unclaimed&&await unclaimed(existing.customer_code))
+   existing=await this.request(`/customer/${encodeURIComponent(existing.customer_code)}`,{metadata:{...(existing.metadata&&typeof existing.metadata==='object'?existing.metadata:{}),account_id:userId}},false,'PUT');
   const c=existing??await this.request('/customer',{email,metadata:{account_id:userId}});
   if(c.metadata?.account_id!==userId||typeof c.customer_code!=='string')throw new ServiceUnavailableException('Billing identity unavailable');return c.customer_code;
  }
