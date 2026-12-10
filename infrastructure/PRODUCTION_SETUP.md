@@ -1,0 +1,46 @@
+# Production environment setup
+
+Status: **NOT DEPLOYED.** This is the checklist for building the production
+stack. Customer onboarding stays closed until ACL-005
+([spec](../docs/specs/ACL-005_PRODUCTION_LAUNCH.md)) is approved and implemented;
+until then the Railway wrapper (`railway/start.mjs`) refuses anything but staging.
+
+Production must share nothing with staging (AGENTS.md rule 22): no database,
+bucket, key, sender domain, Paystack key or admin account.
+
+## Accounts and resources
+
+| Resource | Production value | Notes |
+| --- | --- | --- |
+| Database | New Supabase project (or other managed PostgreSQL 17), `sslmode=verify-full` | Separate runtime, worker and migrator roles from `release/roles.sql` and `release/grants.sql`. Enable point-in-time recovery. |
+| Media storage | Dedicated private, versioned B2 bucket (confirm whether the bucket used for the earlier generated-object production check is reused) | Object lock/lifecycle rules must never age out protected customer media. Application key scoped to this bucket only. |
+| API + worker | New Railway project, two services, one replica each, `/data` volume each | Start commands as in `railway/README.md`. Region decision pending (NDPA transfers). |
+| Web | New Vercel project `acloud-web-production` | Settings from `vercel/production.env.example`. Preview deployments protected. |
+| Email | Resend (or SMTP) on a verified sending domain | SPF, DKIM and DMARC published before launch. `ALERT_EMAIL_TO` set to a monitored inbox. |
+| Payments | Paystack LIVE business account | LIVE secret key in Railway only. Create LIVE plans with `scripts/paystack-test-plans.mjs` equivalents and matching inactive LIVE price rows. Webhook: `https://api.useacloud.com/billing/webhooks/paystack`. |
+| DNS | `useacloud.com`, `api.`, `staff.` | Proposed names; confirm before configuring. |
+
+## Order of work
+
+1. Create the database, run migrations with the migrator role only
+   (`node infrastructure/railway/start.mjs migrate`), then review grants.
+2. Create the bucket and scoped key; confirm the bucket is private and versioned.
+3. Fill `railway/production.environment.example` values in Railway's protected
+   variables. Generate fresh secrets (`RATE_LIMIT_KEY_SECRET`,
+   `MFA_ENCRYPTION_KEY` as 64 hex chars, `CLIENT_IP_FORWARD_SECRET`,
+   `AUDIT_ARCHIVE_KEY`, `LIFECYCLE_LEDGER_KEY`). Never copy a staging secret.
+4. Deploy with `LAUNCH_ENABLED=false`. Check `/health`, worker heartbeat and a
+   test alert email.
+5. Set up production database backups with the same tooling as
+   `.github/workflows/staging-backups.yml` (separate encryption key and bucket),
+   then run and record a restore drill.
+6. Back up the `/data/ledger` and `/data/audit` volumes independently; account
+   deletion stays off until this exists and a deletion drill passes.
+7. Create staff admin accounts with MFA; no shared logins.
+8. Record each launch gate's evidence (see ACL-005) before setting
+   `LAUNCH_ENABLED=true`.
+
+## Not automated yet
+
+CI builds and tests only. Deploys and migrations are manual and need explicit
+owner approval each time. A deploy pipeline is follow-up work.

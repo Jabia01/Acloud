@@ -1,0 +1,150 @@
+# ACL-005 — Production launch admission
+
+Status: **DRAFT for owner approval.** No code for this ticket may merge until the
+owner approves this document. Prepared 10 December 2026.
+
+## Problem
+
+Customers cannot join Acloud outside the private beta, and the private beta can
+only run on staging:
+
+- `AuthService.register` rejects every call when `NODE_ENV=production`
+  (apps/api/src/auth/auth.service.ts).
+- `CUSTOMER_REGISTRATION_ENABLED` is a forbidden flag in staging/production
+  (apps/api/src/hardening/config.ts).
+- `betaConfiguration` throws "Beta must use isolated staging" when
+  `APP_ENV=production` (apps/api/src/beta/config.ts).
+
+The gates, kill switches, invites, notice acknowledgement and admission audit
+built for the beta are sound. ACL-005 reuses them for a separate production
+environment instead of loosening the staging beta (AGENTS.md rule 22).
+
+## Goals
+
+1. A production deployment (`APP_ENV=production`) that accepts real customers.
+2. Open public sign-up from day one (owner decision, 10 December 2026), with
+   an emergency `registration` kill switch and an optional account cap.
+3. Customers accept the current published privacy notice and terms before any
+   backup, with the accepted version recorded.
+4. Production stays closed until every required launch gate is PASS for the
+   exact production environment and release.
+5. No weakening of any existing data-safety rule, staging isolation or test.
+
+## Non-goals
+
+- Apple in-app purchase (needs its own spec; AGENTS.md rule 17).
+- Free Up Space / any device-original removal.
+- Enabling account deletion or retention execution. This spec only requires
+  that the gates for them exist; they open separately once the retention policy
+  is approved.
+- Migrating staging accounts or media into production. Beta testers re-register.
+
+## Configuration
+
+New variables, read only when `APP_ENV=production`:
+
+| Variable | Values | Meaning |
+| --- | --- | --- |
+| `LAUNCH_ENABLED` | `true`/`false` (default false) | Master switch. False = API serves health/admin only; sign-up and uploads refused. |
+| `LAUNCH_ENVIRONMENT_ID` | UUID | Binds acceptance evidence to this environment (like `BETA_ENVIRONMENT_ID`). |
+| `LAUNCH_RELEASE_ID` | UUID | Binds acceptance evidence to this release. |
+| `LAUNCH_ADMISSION` | `OPEN` (launch value) or `INVITE` | OPEN lets anyone register. INVITE (kept for emergencies) requires a redeemed invite. |
+| `LAUNCH_MAX_ACCOUNTS` | empty (no cap) or 1–10,000,000 | Optional hard cap on non-deleted customer accounts, checked in the registration transaction. Empty at launch. |
+| `LAUNCH_NOTICE_VERSION` | `YYYY-MM-DD` | Version of the published privacy notice and terms customers must accept. |
+| `LAUNCH_PRIVACY_URL`, `LAUNCH_TERMS_URL` | HTTPS, same origin as `WEB_ORIGIN` | Published notices; validated like `noticeURLs()`. |
+
+Existing limits (`MAX_USER_STORAGE_BYTES`, `MAX_ACTIVE_DEVICES`,
+`MAX_DAILY_UPLOAD_BYTES`, etc.) keep their current meaning in production.
+
+Startup must fail when:
+
+- `LAUNCH_ENABLED=true` with any `BETA_*` exposure flag set, a staging bucket or
+  database, a non-`LIVE` Paystack environment while billing is on, or a missing
+  notice URL/version.
+- `STORAGE_ENVIRONMENT` is not `production` or the bucket name matches the
+  staging bucket (existing storage-config check, kept).
+
+## Gates
+
+Production reuses `beta_environment`, `beta_acceptance` and
+`beta_admission_audit` keyed by `LAUNCH_ENVIRONMENT_ID`/`LAUNCH_RELEASE_ID`.
+A new migration renames nothing; it adds a `scope` column (`BETA`/`LAUNCH`,
+default `BETA`) so evidence cannot cross between the two.
+
+Required before `LAUNCH_ENABLED` can serve customers:
+
+- Existing mandatory gates: INFRASTRUCTURE, HOSTED_API, HOSTED_DB, EMAIL,
+  WORKERS, BACKUP, ALERTS, AUDIT, STAFF_MFA, SECURITY_REVIEW, LEGAL.
+- Real media: B2, NATIVE_CONNECTOR, IPHONE, DISTRIBUTION.
+- When billing is on: PAYSTACK, APPROVED_PRICES, BILLING_REVIEW, WEBHOOK,
+  BILLING_WORKER, PAYMENT_SUPPORT — with LIVE keys and LIVE price rows.
+- New: SUPPORT (support inbox, privacy-request process and incident runbook
+  exist and are staffed), DELETION (hosted account deletion drill passed on a
+  disposable production account, deletion ledger independently backed up),
+  NDPA (operator registration and DPIA filed; recorded as evidence only).
+
+Gate rows stay append-only and admin-approved with MFA, as today.
+
+## Registration flow
+
+1. `POST /auth/register` in production checks, inside one transaction holding
+   the existing policy lock: `LAUNCH_ENABLED`, all gates PASS, the `registration`
+   kill switch open, the account count below `LAUNCH_MAX_ACCOUNTS` when one is
+   set, and (INVITE mode only) a valid unexpired invite for the same normalized email, which it marks
+   REDEEMED.
+2. Refusals keep today's non-enumerating responses: an existing email, a full
+   cap and a missing invite all return the same generic 202 body; the reason is
+   recorded in the audit log only.
+3. Email verification works exactly as today.
+4. Before the first upload, the customer must accept the notice version through
+   the existing acknowledgement endpoint, generalized to record
+   `(user_id, notice_version, accepted_at)`. A new notice version requires
+   re-acceptance before further uploads; existing backups and restores stay
+   available meanwhile (never block access to a customer's own data).
+
+## Kill switches
+
+Reuse `beta_switches` names in production: `registration` (new), `uploads`,
+`multipart`, `restore`, `worker_*`. Flipping a switch needs admin MFA and is
+audited. Closing `registration` never affects existing accounts.
+
+## Data safety
+
+- No change to verification: only server-side size + SHA-256 grants PROTECTED.
+- Account cap or switch closure never deletes or hides customer data.
+- Failed payments follow existing grace rules; no deletion.
+- Production and staging never share a database, bucket, Paystack key, email
+  sender domain or admin account.
+
+## Tests required (AGENTS.md rule 14)
+
+- Config: each startup failure case above.
+- Registration: closed launch, missing gate, closed switch, cap reached (with
+  concurrent registrations racing for the last slot), INVITE with wrong/expired/
+  revoked/reused invite, OPEN happy path. Responses indistinguishable for
+  existing email vs cap vs no invite.
+- Notice: upload refused before acceptance; accepted version recorded; new
+  version requires re-acceptance but restore still works.
+- Evidence scope: BETA gate rows never satisfy LAUNCH and vice versa.
+- Staging regression: all existing beta tests unchanged and passing.
+
+## Rollout
+
+1. Owner approves this spec. Launch shape decided: fully open sign-up.
+2. Implement behind `LAUNCH_ENABLED=false`; deploy to the new production stack.
+3. Record each gate's evidence; run the iPhone and payment acceptance on
+   production with owner accounts only.
+4. Set `LAUNCH_ADMISSION=OPEN` with no cap and `LAUNCH_ENABLED=true`. Watch
+   storage cost, abuse and support load daily in the first weeks; close
+   `registration` or set a cap if any of them runs away.
+
+Rollback: set `LAUNCH_ENABLED=false` or close `registration`. Existing accounts
+and media are untouched.
+
+## Open questions for the owner
+
+- Per-account free storage (currently 5 GB) and daily upload limit, since open
+  sign-up makes free-tier storage the main cost risk.
+- Abuse controls for open sign-up (e.g. CAPTCHA or email-domain checks).
+- Minimum age and allowed countries for sign-up.
+- Production hosting regions (affects NDPA cross-border transfer paperwork).
