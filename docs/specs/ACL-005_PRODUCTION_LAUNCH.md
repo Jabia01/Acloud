@@ -133,6 +133,18 @@ audited. Closing `registration` never affects existing accounts.
   restore drill, before the BACKUP gate can pass. The deletion ledger and audit
   volumes need independent backups too (DELETION gate).
 
+## Account deletion and re-registration
+
+Paystack identifies customers by email, and `billing_customers.provider_customer_id`
+is UNIQUE (migration 007). A deleted account keeps its row, so someone who
+deletes their account and signs up again with the same email cannot check out.
+Before the DELETION gate passes, deletion must release or re-link the Paystack
+customer for a new account without losing the old account's payment evidence
+(for example: move the link into retained deletion evidence and free the unique
+key). Test: delete, re-register with the same email, complete a TEST checkout,
+and confirm the old account's payment records are intact. Flagged by the audit
+thread (PR 5).
+
 ## iOS app changes
 
 - The app must not show prices, plan names to buy, or links or wording that
