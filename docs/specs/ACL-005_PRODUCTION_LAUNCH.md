@@ -1,7 +1,7 @@
 # ACL-005 — Production launch admission
 
-Status: **DRAFT for owner approval.** No code for this ticket may merge until the
-owner approves this document. Prepared 10 December 2026.
+Status: **Approved by the owner on 10 December 2026** ("begin fixing it all").
+Implemented on the same branch; see "Implementation notes" at the end.
 
 ## Problem
 
@@ -94,9 +94,10 @@ Gate rows stay append-only and admin-approved with MFA, as today.
    kill switch open, the account count below `LAUNCH_MAX_ACCOUNTS` when one is
    set, and (INVITE mode only) a valid unexpired invite for the same normalized email, which it marks
    REDEEMED.
-2. Refusals keep today's non-enumerating responses: an existing email, a full
-   cap and a missing invite all return the same generic 202 body; the reason is
-   recorded in the audit log only.
+2. Responses never reveal whether an email has an account or an invite: an
+   existing email and a missing invite return the same generic 202 body. A
+   closed launch, closed `registration` switch or full cap applies to everyone,
+   so it returns 503 "paused".
 3. Email verification works exactly as today.
 4. Before the first upload, the customer must accept the notice version through
    the existing acknowledgement endpoint, generalized to record
@@ -196,3 +197,23 @@ and media are untouched.
 - Abuse controls for open sign-up (e.g. CAPTCHA or email-domain checks).
 - Minimum age and allowed countries for sign-up.
 - Production hosting regions (affects NDPA cross-border transfer paperwork).
+
+## Implementation notes
+
+- Config: `apps/api/src/launch/config.ts`. Migration 019 adds evidence scope,
+  `notice_acceptances` and `billing_customer_releases`.
+- Sign-up records the notice version at registration (`acceptedNoticeVersion`
+  in the register body; the website shows a required checkbox). Later versions
+  are accepted with `POST /launch/notices/accept`; an in-app re-acceptance
+  screen is follow-up work.
+- Evidence is recorded with `scripts/beta-acceptance.mjs`, which binds a
+  LAUNCH-scoped environment when run with `APP_ENV=production` and accepts the
+  SUPPORT, DELETION and NDPA gates.
+- Upload limits in production: `MAX_SINGLE_FILE_SIZE`, `MAX_CONCURRENT_UPLOADS`
+  and `MAX_DAILY_UPLOAD_BYTES`, plus plan quotas.
+- Production iOS builds set `BETA_ENVIRONMENT=production` and `BETA_WEB_BASE_URL`;
+  `scripts/beta-release-preflight.mjs` still validates staging betas only, so a
+  production archive preflight is follow-up work.
+- Production database backups: `.github/workflows/production-backups.yml`.
+- Not built here: enabling `durable_schedules` (an operator action), deletion
+  ledger volume backups, and the hosted deletion drill.

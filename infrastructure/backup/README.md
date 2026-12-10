@@ -53,3 +53,21 @@ Dispatch the existing protected workflow with mode `alert-test` to send a clearl
 Safe authorization/list/download calls and encrypted uploads make at most five attempts on HTTP408/429/500/502/503/504 or selected transport timeouts/resets. Backoff starts at one second, doubles and adds bounded jitter. Retry-After is respected up to sixty seconds; a longer requested wait fails rather than retrying too soon. Upload retries obtain a fresh B2 upload URL/token and send the same scoped encrypted bytes/checksum. A lost response can leave an extra encrypted object version; the returned exact version is still downloaded and verified before success, and ordinary retention handles old versions. Retention deletion calls are not automatically replayed. Credential, TLS, scope, response-binding, decryption and integrity failures remain terminal.
 
 Provider upload behavior: https://www.backblaze.com/apidocs/b2-upload-file
+
+## Production database (ACL-005)
+
+`.github/workflows/production-backups.yml` runs the same tooling with
+`BACKUP_TARGET=production`. It stays idle until the repository variable
+`PRODUCTION_BACKUPS_ENABLED` is `true`. Before enabling it:
+
+1. Create the GitHub environment `production-backups` (main only) with its own
+   secrets: `BACKUP_SOURCE_JSON` (production read-only backup role),
+   `BACKUP_B2_JSON` (a separate private bucket, `database/` prefix only),
+   `BACKUP_ENCRYPTION_KEY` (a new production key, never the staging key) and
+   `BACKUP_ALERT_RESEND_KEY`.
+2. Set environment variables `BACKUP_BUCKET`, `BACKUP_PROJECT` (Supabase
+   project ref) and `BACKUP_HOST` (its pooler host), plus `BACKUP_ALERT_FROM`.
+   The tooling refuses the staging bucket or project.
+3. Run it manually with `daily` and `force_restore=true`, record the PASS and
+   restore evidence for the BACKUP launch gate, then set
+   `PRODUCTION_BACKUPS_ENABLED=true`.

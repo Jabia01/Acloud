@@ -1,9 +1,9 @@
 # Production environment setup
 
 Status: **NOT DEPLOYED.** This is the checklist for building the production
-stack. Customer onboarding stays closed until ACL-005
-([spec](../docs/specs/ACL-005_PRODUCTION_LAUNCH.md)) is approved and implemented;
-until then the Railway wrapper (`railway/start.mjs`) refuses anything but staging.
+stack. ACL-005 ([spec](../docs/specs/ACL-005_PRODUCTION_LAUNCH.md)) is
+implemented: customers stay out until `LAUNCH_ENABLED=true` and every launch
+gate has PASS evidence recorded with `scripts/beta-acceptance.mjs`.
 
 Production must share nothing with staging (AGENTS.md rule 22): no database,
 bucket, key, sender domain, Paystack key or admin account.
@@ -31,9 +31,9 @@ bucket, key, sender domain, Paystack key or admin account.
    `AUDIT_ARCHIVE_KEY`, `LIFECYCLE_LEDGER_KEY`). Never copy a staging secret.
 4. Deploy with `LAUNCH_ENABLED=false`. Check `/health`, worker heartbeat and a
    test alert email.
-5. Set up production database backups with the same tooling as
-   `.github/workflows/staging-backups.yml` (separate encryption key and bucket),
-   then run and record a restore drill.
+5. Set up production database backups: follow the "Production database"
+   section of `backup/README.md` (workflow `production-backups.yml`, separate
+   encryption key and bucket), then run and record a restore drill.
 6. Back up the `/data/ledger` and `/data/audit` volumes independently; account
    deletion stays off until this exists and a deletion drill passes.
 7. Create staff admin accounts with MFA; no shared logins.
