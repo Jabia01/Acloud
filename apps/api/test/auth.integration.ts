@@ -335,4 +335,13 @@ describe('real PostgreSQL account security', { concurrency: false }, () => {
       await request(limitedApp.getHttpServer()).post('/auth/login').send({ email: address, password }).expect(429);
     } finally { await limitedApp.close(); }
   });
+  test('successful logins never count toward the per-account lockout', async () => {
+    const module = await Test.createTestingModule({ imports: [AppModule] }).overrideProvider(AccountMailer).useValue(mail).compile();
+    const limitedApp = module.createNestApplication(); limitedApp.useGlobalFilters(new SafeErrors()); await limitedApp.init();
+    try {
+      for (let attempt = 0; attempt < 20; attempt++) await request(limitedApp.getHttpServer()).post('/auth/login').send({ email: address, password, signOutOtherSessions: true }).expect(200);
+      for (let attempt = 0; attempt < 9; attempt++) await request(limitedApp.getHttpServer()).post('/auth/login').send({ email: address, password: randomUUID() }).expect(401);
+      await request(limitedApp.getHttpServer()).post('/auth/login').send({ email: address, password, signOutOtherSessions: true }).expect(200);
+    } finally { await limitedApp.close(); }
+  });
 });
