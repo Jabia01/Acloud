@@ -1,5 +1,6 @@
 import { CanActivate, ExecutionContext, HttpException, Inject, Injectable, Optional } from '@nestjs/common';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
+import {coalescer} from '../hardening/coalesced-events';
 import {DatabaseService} from '../database.service';
 import type { Request, Response } from 'express';
 import {clientIp} from '../hardening/client-ip';
@@ -7,7 +8,7 @@ import {clientIp} from '../hardening/client-ip';
 @Injectable()
 export class AuthRateLimit implements CanActivate {
   constructor(@Optional() @Inject(DatabaseService) private readonly db?:DatabaseService) {}
-  private blocked(){void this.db?.query("INSERT INTO operational_security_events(id,code) VALUES($1,'CUSTOMER_RATE_LIMIT')",[randomUUID()]).catch(()=>{});throw new HttpException('Too many requests',429);}
+  private blocked(){if(this.db)coalescer(this.db).security('CUSTOMER_RATE_LIMIT');throw new HttpException('Too many requests',429);}
   private readonly buckets = new Map<string, { count: number; end: number }>();
   private consume(key: string, limit: number, now: number) {
     let bucket = this.buckets.get(key);

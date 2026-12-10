@@ -1,8 +1,9 @@
 import {CanActivate,ExecutionContext,Inject,Injectable,HttpException,ServiceUnavailableException} from '@nestjs/common';
-import {createHmac,randomBytes,randomUUID} from 'node:crypto';
+import {createHmac,randomBytes} from 'node:crypto';
 import {DatabaseService} from '../database.service';
 import {limitSetting} from './config';
 import {clientIp} from './client-ip';
+import {coalescer} from './coalesced-events';
 export abstract class RateLimitStore{abstract consume(key:string,limit:number,windowSeconds:number):Promise<boolean>;
  /** True while the key's live window is below the limit; does not count an attempt. */
  abstract allows(key:string,limit:number):Promise<boolean>;}
@@ -41,6 +42,6 @@ export class MemoryRateLimitStore extends RateLimitStore{
    if(action==='AuthController.login'){await this.limiter.ensureBelow(action+':account',email,accountLimit);const limiter=this.limiter;ctx.switchToHttp().getResponse()?.once?.('finish',function(this:{statusCode:number}){if(this.statusCode===401)void limiter.record(action+':account',email,accountLimit,600);});}
    else await this.limiter.check(action+':account',email,accountLimit,600);}
   if(typeof r.headers?.authorization==='string')await this.limiter.check(action+':session',r.headers.authorization,prod?(mutation?60:300):5000);
-  return true;}catch(e){const code=e instanceof HttpException&&e.getStatus()===429?'RATE_LIMITED':'PROTECTION_UNAVAILABLE';try{await this.db.query('INSERT INTO metric_events(id,code) VALUES($1,$2)',[randomUUID(),code]);}catch{}throw e;}
+  return true;}catch(e){const code=e instanceof HttpException&&e.getStatus()===429?'RATE_LIMITED':'PROTECTION_UNAVAILABLE';coalescer(this.db).count(code);throw e;}
  }
 }

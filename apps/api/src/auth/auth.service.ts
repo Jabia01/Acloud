@@ -1,4 +1,5 @@
 import {betaConfiguration} from '../beta/config';
+import {coalescer} from '../hardening/coalesced-events';
 import {limitSetting} from '../hardening/config';
 import { BadRequestException, ConflictException, Inject, Injectable, UnauthorizedException } from '@nestjs/common';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
@@ -64,7 +65,7 @@ export class AuthService {
     const found = await this.db.query('SELECT * FROM users WHERE email_normalized=$1', [normalized]);
     const candidate = found.rows[0];
     const valid = await this.passwords.verify(candidate?.password_hash, password);
-    if (!valid || !candidate || candidate.status !== 'ACTIVE') { await this.db.query("INSERT INTO operational_security_events(id,code) VALUES($1,'CUSTOMER_LOGIN_FAILED')",[randomUUID()]); throw new UnauthorizedException(INVALID); }
+    if (!valid || !candidate || candidate.status !== 'ACTIVE') { coalescer(this.db).security('CUSTOMER_LOGIN_FAILED'); throw new UnauthorizedException(INVALID); }
     const raw = issue();
     return this.db.transaction(async client => {
       const locked = await client.query('SELECT * FROM users WHERE id=$1 FOR UPDATE', [candidate.id]);
