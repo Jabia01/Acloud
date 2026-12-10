@@ -111,7 +111,9 @@ export class AuthService {
       AND u.status='ACTIVE' AND u.privacy_state='ACTIVE'`, [hash]);
     const session = result.rows[0];
     if (!session) throw new UnauthorizedException('Authentication required');
-    await this.db.query("UPDATE sessions SET last_seen_at=now() WHERE id=$1 AND last_seen_at<now()-interval '1 minute'", [session.id]);
+    // Sliding expiry: a session lapses after 30 idle days, so background backup on a phone in daily use
+    // is never signed out, but no session outlives 365 days from sign-in.
+    await this.db.query("UPDATE sessions SET last_seen_at=now(),expires_at=GREATEST(expires_at,LEAST(created_at+interval '365 days',now()+interval '30 days')) WHERE id=$1 AND last_seen_at<now()-interval '1 minute'", [session.id]);
     if (session.device_id) await this.db.query("UPDATE devices SET last_seen_at=now() WHERE id=$1 AND last_seen_at<now()-interval '1 minute'", [session.device_id]);
     return { userId: session.user_id, sessionId: session.id, deviceId: session.device_id };
   }

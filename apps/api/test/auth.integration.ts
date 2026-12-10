@@ -335,6 +335,20 @@ describe('real PostgreSQL account security', { concurrency: false }, () => {
       await request(limitedApp.getHttpServer()).post('/auth/login').send({ email: address, password }).expect(429);
     } finally { await limitedApp.close(); }
   });
+  test('sessions slide to 30 idle days but never outlive 365 days from sign-in', async () => {
+    const token = (await login().expect(200)).body.sessionToken as string;
+    const id = (await pool.query('SELECT id FROM sessions WHERE user_id=$1 ORDER BY created_at DESC LIMIT 1', [userId])).rows[0].id;
+    await pool.query("UPDATE sessions SET created_at=now()-interval '20 days',last_seen_at=now()-interval '2 minutes',expires_at=now()+interval '10 days' WHERE id=$1", [id]);
+    await get('/me', token).expect(200);
+    const slid = (await pool.query("SELECT expires_at>now()+interval '29 days' AS ok FROM sessions WHERE id=$1", [id])).rows[0];
+    assert.equal(slid.ok, true);
+    await pool.query("UPDATE sessions SET created_at=now()-interval '364 days',last_seen_at=now()-interval '2 minutes',expires_at=now()+interval '1 hour' WHERE id=$1", [id]);
+    await get('/me', token).expect(200);
+    const capped = (await pool.query("SELECT expires_at<=created_at+interval '365 days' AS ok FROM sessions WHERE id=$1", [id])).rows[0];
+    assert.equal(capped.ok, true);
+    await pool.query("UPDATE sessions SET last_seen_at=now()-interval '31 days',expires_at=now()-interval '1 second' WHERE id=$1", [id]);
+    await get('/me', token).expect(401);
+  });
   test('successful logins never count toward the per-account lockout', async () => {
     const module = await Test.createTestingModule({ imports: [AppModule] }).overrideProvider(AccountMailer).useValue(mail).compile();
     const limitedApp = module.createNestApplication(); limitedApp.useGlobalFilters(new SafeErrors()); await limitedApp.init();
