@@ -1,12 +1,12 @@
 import {BadRequestException} from '@nestjs/common';
 import {uuid} from '../auth/input';
-import {setting} from '../uploads/input';
+import {setting,maxMultipartBytes,fileTooLarge} from '../uploads/input';
 export const maxResources=()=>setting('MEDIA_MANIFEST_MAX_RESOURCES',16,16);
 export const roles=['PRIMARY_STILL','PRIMARY_VIDEO','PAIRED_VIDEO','RAW_ORIGINAL','JPEG_COMPANION','EDITED_RENDER','ADJUSTMENT_DATA','ADJUSTMENT_BASE','DEPTH_DATA','AUXILIARY','UNKNOWN_REQUIRED','UNKNOWN_OPTIONAL','DERIVED_PREVIEW'] as const;
 export type ResourceRole=typeof roles[number];
 export function object(value:unknown,keys:string[]):Record<string,any>{if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(k=>!keys.includes(k)))throw new BadRequestException('Invalid manifest metadata');return value as any;}
 export function hash(value:unknown){if(typeof value!=='string'||!/^[a-f0-9]{64}$/.test(value))throw new BadRequestException('Invalid source evidence');return value;}
-export function capture(value:unknown){const b=object(value,['sourceFingerprint','expectedSize','expectedSha256']);if(!Number.isSafeInteger(b.expectedSize)||b.expectedSize<1||b.expectedSize>10*1024**3)throw new BadRequestException('Invalid resource size');return{sourceFingerprint:hash(b.sourceFingerprint),expectedSize:b.expectedSize,expectedSha256:hash(b.expectedSha256)};}
+export function capture(value:unknown){const b=object(value,['sourceFingerprint','expectedSize','expectedSha256']);if(!Number.isSafeInteger(b.expectedSize)||b.expectedSize<1)throw new BadRequestException('Invalid resource size');const maximum=maxMultipartBytes();if(b.expectedSize>maximum)throw fileTooLarge(maximum);return{sourceFingerprint:hash(b.sourceFingerprint),expectedSize:b.expectedSize,expectedSha256:hash(b.expectedSha256)};}
 export function resource(value:unknown,ordinal:number){const b=object(value,['id','role','resourceType','uti']);if(!roles.includes(b.role)||!Number.isInteger(b.resourceType)||b.resourceType<1||b.resourceType>65535||typeof b.uti!=='string'||!/^[-a-zA-Z0-9.]{1,128}$/.test(b.uti))throw new BadRequestException('Invalid resource type');
  const type=b.resourceType,raw=/raw|dng/i.test(b.uti);let allowed:string[];
  if(type===1)allowed=raw?['RAW_ORIGINAL']:['PRIMARY_STILL','JPEG_COMPANION'];else if(type===2)allowed=['PRIMARY_VIDEO'];else if(type===4)allowed=raw?['RAW_ORIGINAL']:['JPEG_COMPANION'];else if([5,6,10].includes(type))allowed=['EDITED_RENDER'];else if(type===7)allowed=['ADJUSTMENT_DATA'];else if([8,11,12].includes(type))allowed=['ADJUSTMENT_BASE'];else if(type===9)allowed=['PAIRED_VIDEO'];else if(type===19)allowed=['DERIVED_PREVIEW'];else allowed=['UNKNOWN_REQUIRED'];

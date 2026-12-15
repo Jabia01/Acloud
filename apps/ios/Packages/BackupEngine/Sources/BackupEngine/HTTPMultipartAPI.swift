@@ -2,6 +2,9 @@ import Foundation
 import MediaPreservation
 import HealthClient
 import UploadFoundation
+// Staging beta builds carry a deployment fingerprint; production builds leave it
+// empty, which means the request is not fingerprint-bound.
+private func multipartDeploymentFingerprint()->String?{guard let value=Bundle.main.object(forInfoDictionaryKey:"BetaDeploymentFingerprint") as? String,!value.isEmpty else{return nil};return value}
 
 private final class NoRedirect: NSObject,URLSessionTaskDelegate,@unchecked Sendable {
  func urlSession(_ session:URLSession,task:URLSessionTask,willPerformHTTPRedirection response:HTTPURLResponse,newRequest request:URLRequest,completionHandler:@escaping(URLRequest?)->Void){completionHandler(nil)}
@@ -15,7 +18,7 @@ public actor HTTPMultipartAPI:MultipartAPI {
   network=URLSession(configuration:c,delegate:NoRedirect(),delegateQueue:nil)
  }
  private func request<T:Decodable>(_ path:String,method:String="POST",body:[String:Any]?=nil,key:UUID?=nil) async throws -> T {
-  if let expected=Bundle.main.object(forInfoDictionaryKey:"BetaDeploymentFingerprint") as? String {
+  if let expected=multipartDeploymentFingerprint() {
    guard base.scheme=="https",expected.range(of:"^[a-f0-9]{64}$",options:.regularExpression) != nil else{throw BackupFailure.authorization}
    var probe=URLRequest(url:base.appendingPathComponent("health"));probe.timeoutInterval=10
    let (_,response)=try await network.data(for:probe)
@@ -23,13 +26,13 @@ public actor HTTPMultipartAPI:MultipartAPI {
   }
   guard let token=try tokens.read() else{throw BackupFailure.http(401)}
   var r=URLRequest(url:base.appendingPathComponent(path));r.httpMethod=method;r.timeoutInterval=16*60
-  if let fingerprint=Bundle.main.object(forInfoDictionaryKey:"BetaDeploymentFingerprint") as? String{r.setValue(fingerprint,forHTTPHeaderField:"X-Environment-Fingerprint")}
+  if let fingerprint=multipartDeploymentFingerprint(){r.setValue(fingerprint,forHTTPHeaderField:"X-Environment-Fingerprint")}
   r.setValue("Bearer \(token)",forHTTPHeaderField:"Authorization");r.setValue("application/json",forHTTPHeaderField:"Content-Type")
   if let version=Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String,version.range(of:"^[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,3}$",options:.regularExpression) != nil{r.setValue(version,forHTTPHeaderField:"X-App-Version")}
         if let key{r.setValue(key.uuidString,forHTTPHeaderField:"Idempotency-Key")};if let body{r.httpBody=try JSONSerialization.data(withJSONObject:body)}
   let (data,response)=try await network.data(for:r)
   guard let http=response as? HTTPURLResponse else{throw BackupFailure.http(503)}
-  if let fingerprint=Bundle.main.object(forInfoDictionaryKey:"BetaDeploymentFingerprint") as? String,http.value(forHTTPHeaderField:"X-Environment-Fingerprint") != fingerprint{throw BackupFailure.authorization}
+  if let fingerprint=multipartDeploymentFingerprint(),http.value(forHTTPHeaderField:"X-Environment-Fingerprint") != fingerprint{throw BackupFailure.authorization}
   guard (200..<300).contains(http.statusCode) else{
    throw BackupFailure.responseFailure(status:http.statusCode,body:data)
   }

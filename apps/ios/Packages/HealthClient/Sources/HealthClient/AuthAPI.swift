@@ -31,8 +31,14 @@ public struct AuthAPI {
         guard let scheme = baseURL.scheme, ["http", "https"].contains(scheme) else { throw AccountAPIError.invalidConfiguration }
         // Plain HTTP permitted only for local development hosts, never remote auth.
         if scheme == "http" && !(baseURL.host == "localhost" || baseURL.host == "127.0.0.1" || baseURL.host?.hasSuffix(".local") == true) { throw AccountAPIError.invalidConfiguration }
-        let expected=Bundle.main.object(forInfoDictionaryKey:"BetaDeploymentFingerprint") as? String
-        if Bundle.main.object(forInfoDictionaryKey:"BetaRelease") as? Bool == true {guard expected?.range(of:"^[a-f0-9]{64}$",options:.regularExpression) != nil,scheme=="https",baseURL.user==nil,baseURL.password==nil,baseURL.query==nil,baseURL.fragment==nil,["","/"].contains(baseURL.path) else{throw AccountAPIError.invalidConfiguration}}
+        // Staging beta builds are bound to a deployment fingerprint. Production
+        // (App Store) builds leave it empty, which means no fingerprint binding.
+        let configured=Bundle.main.object(forInfoDictionaryKey:"BetaDeploymentFingerprint") as? String
+        let expected=configured?.isEmpty == false ? configured : nil
+        if Bundle.main.object(forInfoDictionaryKey:"BetaRelease") as? Bool == true {
+            let production=Bundle.main.object(forInfoDictionaryKey:"BetaEnvironment") as? String == "production"
+            guard production ? expected == nil : expected?.range(of:"^[a-f0-9]{64}$",options:.regularExpression) != nil,scheme=="https",baseURL.user==nil,baseURL.password==nil,baseURL.query==nil,baseURL.fragment==nil,["","/"].contains(baseURL.path) else{throw AccountAPIError.invalidConfiguration}
+        }
         if let expected {
             var probe=URLRequest(url:baseURL.appendingPathComponent("health"));probe.timeoutInterval=10;probe.cachePolicy = .reloadIgnoringLocalCacheData
             let (_,response)=try await session.data(for:probe)
@@ -76,8 +82,13 @@ public struct AuthAPI {
     public func register(email: String, password: String) async throws {
         _ = try await request("auth/register", method: "POST", body: JSONSerialization.data(withJSONObject: ["email": email, "password": password]))
     }
+    // The installed app's version (CFBundleShortVersionString), so the server sees what customers run.
+    static var appVersion: String {
+        let value = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+        return value.range(of: "^[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,3}$", options: .regularExpression) != nil ? value : "0.0.0"
+    }
     public func login(email: String, password: String, deviceIdentifier: String) async throws -> AccountStatus {
-        let device: [String: String] = ["identifier": deviceIdentifier, "displayName": "iPhone", "platform": "ios", "appVersion": "0.1.0", "osVersion": ProcessInfo.processInfo.operatingSystemVersionString]
+        let device: [String: String] = ["identifier": deviceIdentifier, "displayName": "iPhone", "platform": "ios", "appVersion": Self.appVersion, "osVersion": ProcessInfo.processInfo.operatingSystemVersionString]
         let body = try JSONSerialization.data(withJSONObject: ["email": email, "password": password, "device": device])
         let data = try await request("auth/login", method: "POST", body: body)
         struct LoginResponse: Decodable { let sessionToken: String; let user: AccountStatus }

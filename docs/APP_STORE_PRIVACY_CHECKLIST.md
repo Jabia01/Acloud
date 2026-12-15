@@ -1,5 +1,7 @@
 # App Store / TestFlight privacy preparation
 
+> December 2026: current App Store answers are in [app-store/privacy-label.md](app-store/privacy-label.md) and the release checklist in [app-store/README.md](app-store/README.md). This page is kept as the October 2026 record.
+
 Updated 12 October 2026. Native engineering preparation is recorded in [IOS_PRIVACY_REVIEW.md](IOS_PRIVACY_REVIEW.md); user-facing draft text is [BETA_PRIVACY_NOTICE_DRAFT.md](BETA_PRIVACY_NOTICE_DRAFT.md). Neither is a submitted Apple questionnaire or a published approved notice.
 
 | Topic | Current evidence | Remaining step |

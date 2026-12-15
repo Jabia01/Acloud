@@ -273,7 +273,7 @@ private final class AutomaticLibraryObserver: NSObject, PHPhotoLibraryChangeObse
    case "DISABLED", "PAUSED": return "Automatic backup is paused by Acloud for now. Your existing backups are safe."
    default: return "Automatic backup is paused for now. Acloud will try again later."
    }
-  case .quota: return "Your plan has no room for more backups. Automatic backup is paused until you make room or upgrade; nothing is deleted."
+  case .quota: return "Your plan has no room for more backups. Automatic backup is paused until there is room again; nothing is deleted."
   case .lowPowerMode: return "Paused while Low Power Mode is on."
   case .lowBattery: return "Paused below 20% battery. Connect to power to continue."
   case .preparedSpace: return "Paused while earlier items finish uploading."
