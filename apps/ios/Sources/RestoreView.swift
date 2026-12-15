@@ -131,7 +131,7 @@ if next{selected=[]}else{selected.formIntersection(Set(assets.map(\.id)))};messa
    #endif
    if let files{availableBytes=try? SystemDeviceCapacity().available(at:files.directory)}
    let required=StorageSpace.required(bytes:selectedBytes)
-   if !StorageSpace.permits(available:availableBytes,required:required){message="This iPad needs about \(required.formatted(.byteCount(style:.file))) free for this restore; \((availableBytes ?? 0).formatted(.byteCount(style:.file))) is available. Select fewer items or free device space. Your cloud backups stay saved.";return}
+   if !StorageSpace.permits(available:availableBytes,required:required){message="This device needs about \(required.formatted(.byteCount(style:.file))) free for this restore; \((availableBytes ?? 0).formatted(.byteCount(style:.file))) is available. Select fewer items or free device space. Your cloud backups stay saved.";return}
    let planner=RestorePlanner(queue:queue,photos:PhotoKitRestorer())
    var queued=0,existing=0,failed=0
    for id in selected.sorted(by:{$0.uuidString<$1.uuidString}) {
@@ -335,7 +335,7 @@ struct RestoreView:View {
  }
  private func restoreGuidance(_ code:String)->String {
   if code.hasPrefix("PHOTOS_SAVE_ERROR_"){return "Photos reported a save error (code \(code.dropFirst(18))). This copy is unconfirmed; review before restoring again."}
-  if code=="DEVICE_SPACE_REQUIRED"{return "This iPad needs more free space to finish the restore. Free device space or select fewer items, then resume. Your Acloud backups stay saved."}
+  if code=="DEVICE_SPACE_REQUIRED"{return "This device needs more free space to finish the restore. Free device space or select fewer items, then resume. Your Acloud backups stay saved."}
   if code=="SAVE_RESULT_UNCERTAIN"{return "Photos may already contain this copy. Review before restoring again."}
   if code=="INTEGRITY_FAILED"{return "The downloaded file could not be verified. Try again."}
   if code=="PHOTOS_PERMISSION_REQUIRED"{return "Allow Photos additions to continue."}

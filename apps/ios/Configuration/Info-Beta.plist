@@ -44,9 +44,9 @@
 		<false/>
 	</dict>
 	<key>NSPhotoLibraryAddUsageDescription</key>
-	<string>Save explicitly selected verified protected versions as new Photos items. These may sync through iCloud Photos.</string>
+	<string>Acloud saves the backed-up photos and videos you choose to restore as new items in your Photos library. They may sync through iCloud Photos.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Choose photo and video access for private backup and metadata review. Discovery never uploads or deletes automatically. Device cleanup is disabled in this beta.</string>
+	<string>Acloud shows your photos and videos so you can choose which ones to back up privately and see which are already protected. Nothing is uploaded unless you choose it, and Acloud does not delete items from your library.</string>
 	<key>PHPhotoLibraryPreventAutomaticLimitedAccessAlert</key>
 	<true/>
 	<key>StorageOrigin</key>
@@ -56,7 +56,27 @@
 		<key>UIApplicationSupportsMultipleScenes</key>
 		<false/>
 	</dict>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<key>UILaunchScreen</key>
-	<dict/>
+	<dict>
+		<key>UIColorName</key>
+		<string>LaunchBackground</string>
+		<key>UIImageName</key>
+		<string>LaunchLogo</string>
+		<key>UIImageRespectsSafeAreaInsets</key>
+		<true/>
+	</dict>
+	<key>UISupportedInterfaceOrientations</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+	</array>
+	<key>UISupportedInterfaceOrientations~ipad</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationPortraitUpsideDown</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
+	</array>
 </dict>
 </plist>
