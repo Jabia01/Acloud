@@ -32,6 +32,14 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>BackgroundUploadsEnabled</key>
 	<true/>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>processing</string>
+	</array>
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>$(PRODUCT_BUNDLE_IDENTIFIER).automatic-backup</string>
+	</array>
 	<key>DisposableCleanupContext</key>
 	<false/>
 	<key>EnableFreeUpSpace</key>
@@ -46,7 +54,7 @@
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Acloud saves the backed-up photos and videos you choose to restore as new items in your Photos library. They may sync through iCloud Photos.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Acloud shows your photos and videos so you can choose which ones to back up privately and see which are already protected. Nothing is uploaded unless you choose it, and Acloud does not delete items from your library.</string>
+	<string>Acloud shows your photos and videos so you can choose which ones to back up privately and see which are already protected. Nothing is uploaded unless you choose it or turn on Automatic backup, and Acloud does not delete items from your library.</string>
 	<key>PHPhotoLibraryPreventAutomaticLimitedAccessAlert</key>
 	<true/>
 	<key>StorageOrigin</key>

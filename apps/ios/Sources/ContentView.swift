@@ -9,6 +9,7 @@ struct ContentView: View {
     @AppStorage("selectedTransferTab") private var selectedTab = "backup"
     @AppStorage("showDeveloperTools") private var showDeveloperTools=false
     @State private var status = "Checking..."
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         TabView(selection: $selectedTab) {
@@ -32,10 +33,16 @@ struct ContentView: View {
         .tint(AcloudStyle.accent)
         .task { if !showDeveloperTools && selectedTab == "development" {selectedTab="backup"}; await checkHealth() }
         .onChange(of:showDeveloperTools){_,visible in if !visible && selectedTab == "development"{selectedTab="backup"}}
+        .onChange(of:scenePhase){_,phase in
+            if phase == .active {AutomaticBackupController.shared.appBecameActive()}
+            if phase == .background {AutomaticBackupScheduler.schedule()}
+        }
         .task {
             // Queue recovery belongs to the app, independent of the selected tab.
             while !Task.isCancelled {
                 await BackupQueueModel.shared.tick()
+                // ACL-006: does nothing unless the person turned automatic backup on.
+                await AutomaticBackupController.shared.passIfDue()
                 try? await Task.sleep(for:.seconds(5))
             }
         }

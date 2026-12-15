@@ -52,6 +52,8 @@ public actor HTTPMultipartAPI:MultipartAPI {
  public func asset(_ id:UUID) async throws -> ServerAsset {try await request("assets/\(id)",method:"GET")}
  public func integrity(_ id:UUID) async throws -> OriginalServerProof?{try await request("assets/\(id)/integrity",method:"GET")}
  public func cancel(_ id:UUID) async throws {let _:MultipartSession=try await request("uploads/\(id)",method:"DELETE")}
+ // ACL-006: whether this account may queue automatically right now (server kill switch, quota).
+ public func automaticPolicy() async throws -> AutomaticServerPolicy {try await request("backup/automatic",method:"GET")}
  public func createManifest(_ manifest:MediaManifest)async throws->UUID{struct Created:Decodable{let id:UUID};let receipt:Created=try await request("media-manifests",body:manifest.wireMetadata());return receipt.id}
  public func manifestProof(_ id:UUID)async throws->ServerManifestProof{try await request("media-manifests/\(id)",method:"GET")}
  public func invalidateManifest(_ id:UUID,fingerprint:String)async throws{struct Invalidated:Decodable{let state:String};let _:Invalidated=try await request("media-manifests/\(id)/source-changed",body:["sourceFingerprint":fingerprint])}

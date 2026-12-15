@@ -129,6 +129,22 @@ public actor SQLiteBackupQueue {
   sqlite3_bind_double(s,1,now.timeIntervalSince1970);sqlite3_bind_int(s,2,Int32(max(1,min(limit,100))));var records:[BackupItem]=[]
   while true{let r=sqlite3_step(s);if r==SQLITE_DONE{break};guard r==SQLITE_ROW else{throw BackupFailure.storage};records.append(try decode(s))};return records
  }
+ // ACL-006: unfinished automatic items and whether the plan has run out of room.
+ public func automaticSnapshot() throws -> AutomaticQueueSnapshot {
+  let unfinished=try statement("SELECT COUNT(*) FROM queue WHERE state NOT IN ('PROTECTED','CANCELLED') AND json_extract(CAST(record AS TEXT),'$.automatic')=1");defer{sqlite3_finalize(unfinished)}
+  guard sqlite3_step(unfinished)==SQLITE_ROW else{throw BackupFailure.storage}
+  let quota=try statement("SELECT COUNT(*) FROM queue WHERE state IN ('FAILED_RETRYABLE','FAILED_PERMANENT','PAUSED') AND json_extract(CAST(record AS TEXT),'$.lastErrorCode') IN ('CLOUD_QUOTA_REQUIRED','HTTP_402')");defer{sqlite3_finalize(quota)}
+  guard sqlite3_step(quota)==SQLITE_ROW else{throw BackupFailure.storage}
+  return AutomaticQueueSnapshot(unfinishedAutomatic:Int(sqlite3_column_int64(unfinished,0)),quotaBlocked:sqlite3_column_int64(quota,0)>0)
+ }
+ // ACL-006: Photos local identifiers this library already queued, protected or
+ // cancelled. Automatic backup never re-adds any of them, including ones the person cancelled.
+ public func knownSourceIDs(library:UUID) throws -> Set<String> {
+  let s=try statement("SELECT COALESCE(json_extract(CAST(record AS TEXT),'$.mediaResourceBinding.sourceLocalID'),local_id) FROM queue WHERE library_id=?");defer{sqlite3_finalize(s)}
+  bind(library.uuidString,s,1);var result=Set<String>()
+  while true{let r=sqlite3_step(s);if r==SQLITE_DONE{break};guard r==SQLITE_ROW else{throw BackupFailure.storage};if let text=sqlite3_column_text(s,0){let id=String(cString:text);if !id.hasPrefix("cancelled-attempt:"){result.insert(id)}}}
+  return result
+ }
  public func summary() throws -> [BackupState:Int] {
   let s=try statement("SELECT state,COUNT(*) FROM queue GROUP BY state");defer{sqlite3_finalize(s)};var result:[BackupState:Int]=[:]
   while sqlite3_step(s)==SQLITE_ROW{if let p=sqlite3_column_text(s,0),let state=BackupState(rawValue:String(cString:p)){result[state]=Int(sqlite3_column_int64(s,1))}};return result
