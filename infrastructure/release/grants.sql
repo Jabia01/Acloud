@@ -16,3 +16,10 @@ DO $$ BEGIN
   REVOKE UPDATE ON backup_beta.saved_thumbnails FROM backup_beta_runtime;
  END IF;
 END $$;
+-- ACL-005 (migration 019): launch evidence is append-only for the runtime role.
+DO $$ BEGIN
+ IF to_regclass('backup_beta.billing_customer_releases') IS NOT NULL THEN
+  REVOKE UPDATE,DELETE ON backup_beta.billing_customer_releases FROM backup_beta_runtime;
+  REVOKE UPDATE ON backup_beta.notice_acceptances FROM backup_beta_runtime;
+ END IF;
+END $$;

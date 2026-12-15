@@ -1,6 +1,20 @@
-export const BUCKET='acloud-staging-db-backups';
+// BACKUP_TARGET selects the database being protected. Staging keeps its reviewed
+// fixed bindings; production must supply its own explicit, non-staging values.
+const STAGING={bucket:'acloud-staging-db-backups',project:'klauhvklmxzvzvqcupyj',host:'aws-1-eu-central-1.pooler.supabase.com'};
+export function targetBindings(e=process.env){
+ const target=e.BACKUP_TARGET??'staging';if(target==='staging')return{target,...STAGING};
+ if(target!=='production')throw Error('BACKUP_TARGET');
+ const bound=(name,re)=>{const v=e[name];if(typeof v!=='string'||!re.test(v))throw Error('PRODUCTION_BINDING_'+name);return v;};
+ const b={target,bucket:bound('BACKUP_BUCKET',/^[a-z0-9][a-z0-9-]{4,48}[a-z0-9]$/),project:bound('BACKUP_PROJECT',/^[a-z0-9]{20}$/),host:bound('BACKUP_HOST',/^[a-z0-9-]+(\.[a-z0-9-]+)*\.supabase\.com$/)};
+ if(b.bucket===STAGING.bucket||b.project===STAGING.project)throw Error('PRODUCTION_REUSES_STAGING');
+ return b;
+}
+const BINDINGS=targetBindings();
+export const TARGET=BINDINGS.target;
+export const BUCKET=BINDINGS.bucket;
 export const SCHEMA='backup_beta';
-export const PROJECT='klauhvklmxzvzvqcupyj';
+export const PROJECT=BINDINGS.project;
+export const HOST=BINDINGS.host;
 export const IMAGE='postgres@sha256:3645570cccdfa447589da9f57dd740faa29b30938e861289a5574b6ca6b03826';
 export const DAY=86400000;
 export function runId(date=new Date()){return date.toISOString().replaceAll(':','-');}

@@ -6,7 +6,7 @@ import {browserDeviceIdentifier,loginDestination,loginRecoveryFields,signInPath,
 import {PasswordField} from './password-field';
 type Mode = 'register' | 'login' | 'forgot-password' | 'reset-password' | 'verify-email' | 'resend-verification';
 const paths = { register: 'register', login: 'login', 'forgot-password': 'password/forgot', 'reset-password': 'password/reset', 'verify-email': 'email/verify', 'resend-verification':'email/resend' };
-export function AuthForm({ mode }: { mode: Mode }) {
+export function AuthForm({ mode, noticeVersion }: { mode: Mode; noticeVersion?: string }) {
   const [message, setMessage] = useState('');
   const [token, setToken] = useState('');
   const [completed,setCompleted]=useState(false);
@@ -34,6 +34,8 @@ export function AuthForm({ mode }: { mode: Mode }) {
     const body: Record<string, unknown> = {};
     if (values.has('email')) body.email = values.get('email');
     if (values.has('password')) body.password = values.get('password');
+    // Production sign-up records which published notice version was accepted.
+    if (mode === 'register' && noticeVersion && values.get('acceptNotices') === 'on') body.acceptedNoticeVersion = noticeVersion;
     if (mode === 'reset-password' || mode === 'verify-email') body.token = token;
     try {
       if (mode === 'login') {
@@ -60,6 +62,7 @@ export function AuthForm({ mode }: { mode: Mode }) {
     {!completed&&<form method="post" onSubmit={submit}>
       {needsEmail && <label>Email<input name="email" type="email" autoComplete="email" required maxLength={254} /></label>}
       {needsPassword && <><PasswordField newPassword={mode!=='login'}/>{mode!=='login'&&<small>At least 12 characters; no symbol or case rules.</small>}</>}
+      {mode==='register'&&noticeVersion&&<label><input name="acceptNotices" type="checkbox" required/> I agree to the <Link href="/terms">Terms of service</Link> and have read the <Link href="/privacy">Privacy policy</Link>.</label>}
       {sessionLimit&&<fieldset><legend>Make room to sign in</legend><p>If you are still signed in on another browser or device, open Account → Sessions there to end an older session.</p><label><input name="signOutOtherSessions" type="checkbox" required/>Sign out all other sessions for this account and sign in here.</label><p>Other devices will need to sign in again, and active transfers may stop. Your saved backups stay protected. Your password is checked again before anything changes.</p></fieldset>}
       <button disabled={pending || checkingSession || (!needsEmail && !token)}>{pending ? 'Working…' : mode==='login'?'Sign in':mode==='forgot-password'?'Send recovery link':mode==='reset-password'?'Save new password':mode==='resend-verification'?'Send verification link':'Continue'}</button>
     </form>}<p role="status">{message}</p>

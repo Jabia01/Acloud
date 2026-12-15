@@ -4,6 +4,8 @@
 <dict>
 	<key>APIBaseURL</key>
 	<string>$(API_BASE_URL)</string>
+	<key>WebBaseURL</key>
+	<string>$(WEB_BASE_URL)</string>
 	<key>BetaDeploymentFingerprint</key>
 	<string>$(BETA_DEPLOYMENT_FINGERPRINT)</string>
 	<key>BetaEnvironment</key>

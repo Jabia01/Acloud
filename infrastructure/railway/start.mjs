@@ -5,6 +5,7 @@ import {spawn} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
 export function check(e,role){
  if(!['api','worker','migrate'].includes(role))throw new Error('Unknown role');
+ if(e.NODE_ENV==='production'&&e.APP_ENV==='production')return checkProduction(e,role);
  if(e.NODE_ENV!=='production'||e.APP_ENV!=='staging'||e.STORAGE_ENVIRONMENT!=='staging'||e.STORAGE_PROVIDER!=='backblaze_b2')throw new Error('Staging only');
  if(!e.B2_BUCKET_NAME||e.B2_BUCKET_NAME==='acloud-prod-media'||e.B2_BUCKET_NAME!==e.BETA_EXPECTED_BUCKET)throw new Error('Separate explicitly bound staging bucket required');
  const db=new URL(e.DATABASE_URL);if(!db.hostname.endsWith('.supabase.co')&&!db.hostname.endsWith('.supabase.com'))throw new Error('Expected hosted Supabase database');
@@ -14,6 +15,23 @@ export function check(e,role){
  if(e.NODE_TLS_REJECT_UNAUTHORIZED==='0')throw new Error('TLS verification must remain enabled');
  if(role==='api'){const p=Number(e.PORT??e.API_PORT);if(!Number.isInteger(p)||p<1||p>65535)throw new Error('Invalid API port');}
  if(role==='migrate'&&decodeURIComponent(db.username)!==e.BETA_MIGRATION_ROLE)throw new Error('Separate bound migration role required');
+ return true;
+}
+// ACL-005 production. Bound by explicit expected names so a staging value can
+// never start a production service, and test/beta profiles are refused.
+const productionClosed=['CUSTOMER_REGISTRATION_ENABLED','BETA_ENABLED','BETA_ALLOW_REAL_MEDIA','BETA_ALLOW_PAYMENTS','BETA_ALLOW_B2','BETA_ALLOW_FREE_UP_SPACE','BETA_ALLOW_SUPPORT_TOOLS','ENABLE_FREE_UP_SPACE','OWNER_DEVICE_TEST_ENABLED','OWNER_PAYMENT_TEST_ENABLED','STAFF_OWNER_READ_ONLY_ENABLED','DISPOSABLE_CLEANUP_CONTEXT','MOCK_BILLING_ENABLED','DEBUG_ENDPOINTS_ENABLED','DEV_MAIL_ENABLED','DEV_PHOTOKIT_ENABLED','B2_LIVE_TEST_ENABLED','ALLOW_LIVE_STORAGE_TESTS','ALLOW_ADMIN_BOOTSTRAP'];
+export function checkProduction(e,role){
+ if(e.STORAGE_ENVIRONMENT!=='production'||e.STORAGE_PROVIDER!=='backblaze_b2')throw new Error('Production storage required');
+ if(!e.PRODUCTION_EXPECTED_BUCKET||e.B2_BUCKET_NAME!==e.PRODUCTION_EXPECTED_BUCKET||e.BETA_EXPECTED_BUCKET&&e.B2_BUCKET_NAME===e.BETA_EXPECTED_BUCKET)throw new Error('Explicitly bound production bucket required');
+ const db=new URL(e.DATABASE_URL);if(!db.hostname.endsWith('.supabase.co')&&!db.hostname.endsWith('.supabase.com'))throw new Error('Expected hosted Supabase database');
+ if(!e.PRODUCTION_DATABASE_NAME||db.pathname.slice(1)!==e.PRODUCTION_DATABASE_NAME||db.searchParams.get('sslmode')!=='verify-full')throw new Error('Explicit database binding and verified TLS required');
+ if(e.PRODUCTION_DATABASE_HOST&&db.hostname!==e.PRODUCTION_DATABASE_HOST)throw new Error('Explicit database binding and verified TLS required');
+ for(const k of productionClosed)if(e[k]!==undefined&&e[k]!=='false')throw new Error('Not allowed in production: '+k);
+ if(e.BILLING_ENABLED==='true'&&(e.PAYSTACK_ENVIRONMENT!=='LIVE'||!/^sk_live_/.test(e.PAYSTACK_SECRET_KEY??'')))throw new Error('Production payments must be LIVE');
+ if(e.NODE_TLS_REJECT_UNAUTHORIZED==='0')throw new Error('TLS verification must remain enabled');
+ if(role==='api'){const p=Number(e.PORT??e.API_PORT);if(!Number.isInteger(p)||p<1||p>65535)throw new Error('Invalid API port');}
+ if(role==='migrate'&&(!e.PRODUCTION_MIGRATION_ROLE||decodeURIComponent(db.username)!==e.PRODUCTION_MIGRATION_ROLE))throw new Error('Separate bound migration role required');
+ if(role!=='migrate'&&e.PRODUCTION_MIGRATION_ROLE&&decodeURIComponent(db.username)===e.PRODUCTION_MIGRATION_ROLE)throw new Error('Runtime must not use the migration role');
  return true;
 }
 // A container restart may retain /tmp. Replace the public CA atomically without

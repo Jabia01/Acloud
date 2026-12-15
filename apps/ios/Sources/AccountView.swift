@@ -55,8 +55,12 @@ struct AccountView: View {
                     if showPassword {TextField("Password",text:$password).textInputAutocapitalization(.never).autocorrectionDisabled().textContentType(.password)}else{SecureField("Password", text: $password).textContentType(.password)}
                     Toggle("Show password",isOn:$showPassword)
                     Button("Sign In") { Task { await signIn() } }.disabled(busy)
-                    Link("Forgot password?",destination:URL(string:"https://staging.useacloud.com/forgot-password")!)
-                    Button("Create invited account") { Task { await register() } }.disabled(busy)
+                    if let recovery=BetaReleaseSafety.websiteURL("/forgot-password") {Link("Forgot password?",destination:recovery)}
+                    if BetaReleaseSafety.productionRelease {
+                        if let signUp=BetaReleaseSafety.websiteURL("/register") {Link("Create account",destination:signUp)}
+                    } else {
+                        Button("Create invited account") { Task { await register() } }.disabled(busy)
+                    }
                     Text("New passwords require at least 12 characters. Verification and recovery links open on the Acloud website.").font(.footnote)
                 }
             }
@@ -68,7 +72,7 @@ struct AccountView: View {
             }
             TransferNotificationSettings()
             Section("Account privacy") {
-                Link("Delete account",destination:URL(string:"https://staging.useacloud.com/account/delete")!)
+                if let deletion=BetaReleaseSafety.websiteURL("/account/delete") {Link("Delete account",destination:deletion)} else {Text("Account deletion is available on the Acloud website.").font(.footnote)}
                 Text("Review deletion and its cancellation window on the Acloud website. You may need to sign in there. Your device Photos are not deleted.").font(.footnote).foregroundStyle(.secondary)
             }
             Section("Help") {
@@ -77,7 +81,7 @@ struct AccountView: View {
                 Text("Never share passwords, verification codes or private photos with support.").font(.footnote)
             }
             Section("About Acloud") {
-                Text("Beta · Keep another copy of your photos and videos.").font(.footnote).foregroundStyle(.secondary)
+                Text(BetaReleaseSafety.productionRelease ? "Keep another copy of your photos and videos." : "Beta · Keep another copy of your photos and videos.").font(.footnote).foregroundStyle(.secondary)
                 #if DEBUG
                 DisclosureGroup("Diagnostics") {
                     Toggle("Show developer tools",isOn:$showDeveloperTools)

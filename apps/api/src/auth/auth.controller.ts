@@ -12,7 +12,7 @@ export class AuthController {
   @Post('auth/register') @HttpCode(202) @UseGuards(AuthRateLimit)
   register(@Body() value: unknown) {
     const body = input.object(value); const email = input.email(body.email);
-    return this.auth.register(email.display, email.normalized, input.password(body.password));
+    return this.auth.register(email.display, email.normalized, input.password(body.password), body.acceptedNoticeVersion);
   }
   @Post('auth/login') @HttpCode(200) @UseGuards(AuthRateLimit)
   login(@Body() value: unknown) {

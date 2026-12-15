@@ -1,6 +1,7 @@
 import {betaConfiguration} from '../beta/config';
+import {launchConfiguration} from '../launch/config';
 import {limitSetting} from '../hardening/config';
-import { BadRequestException, ConflictException, Inject, Injectable, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Inject, Injectable, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { DatabaseService } from '../database.service';
@@ -36,14 +37,35 @@ export class AuthService {
     // Development transport only; production token mail is queued transactionally.
     try { await this.mail.send({ to, kind, token: raw }); } catch { /* deliberately no sensitive logging */ }
   }
-  async register(display: string, normalized: string, password: string) {
+  async register(display: string, normalized: string, password: string, acceptedNoticeVersion?: unknown) {
+    // ACL-005: production sign-up is open only through the launch configuration.
+    const launch=launchConfiguration();
+    if(launch){
+      if(!launch.enabled)throw new ServiceUnavailableException('Acloud is not open yet');
+      if(acceptedNoticeVersion!==launch.noticeVersion)throw new BadRequestException('Accept the current privacy policy and terms');
+    }
+    else if(process.env.NODE_ENV==='production'||betaConfiguration().enabled)throw new UnauthorizedException('Customer onboarding awaits private beta approval');
     // Hash even for duplicate attempts to reduce the obvious fast-path oracle.
-    if(process.env.NODE_ENV==='production'||betaConfiguration().enabled)throw new UnauthorizedException('Customer onboarding awaits private beta approval');
     const hash = await this.passwords.hash(password);
     const raw = issue();
     const created = await this.db.transaction(async client => {
+      let invite:string|undefined;
+      if(launch){
+        // Serializes registrations so the optional cap cannot be overrun by races.
+        await client.query('SELECT pg_advisory_xact_lock(111005)');
+        if(launch.maxAccounts!==null&&Number((await client.query("SELECT count(*) n FROM users WHERE privacy_state<>'DELETED'")).rows[0].n)>=launch.maxAccounts)throw new ServiceUnavailableException('Registration is paused');
+        if(launch.admission==='INVITE'){
+          // Same generic answer as a duplicate email, so invite status is not disclosed.
+          invite=(await client.query("SELECT id FROM beta_invites WHERE email_normalized=$1 AND status='PENDING' AND expires_at>now() FOR UPDATE",[normalized])).rows[0]?.id;
+          if(!invite)return false;
+        }
+      }
       const result = await client.query('INSERT INTO users (id,email,email_normalized,password_hash) VALUES ($1,$2,$3,$4) ON CONFLICT (email_normalized) DO NOTHING RETURNING id', [randomUUID(), display, normalized, hash]);
       if (!result.rows[0]) return false;
+      if(launch){
+        await client.query('INSERT INTO notice_acceptances(user_id,notice_version) VALUES($1,$2::date)',[result.rows[0].id,launch.noticeVersion]);
+        if(invite)await client.query("UPDATE beta_invites SET status='REDEEMED',redeemed_at=now() WHERE id=$1",[invite]);
+      }
       await client.query("INSERT INTO email_verification_tokens (id,user_id,token_hash,expires_at) VALUES ($1,$2,$3,now()+interval '24 hours')", [randomUUID(), result.rows[0].id, digest(raw)]);
       return true;
     });
