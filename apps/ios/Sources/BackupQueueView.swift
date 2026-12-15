@@ -27,7 +27,9 @@ private func backupGuidance(_ item:BackupItem)->String? {
  if item.lastErrorCode == "NETWORK_POLICY" {return "Waiting for an allowed connection. Backup resumes automatically when Wi-Fi returns and Low Data Mode allows transfers."}
  if item.lastErrorCode == "WAITING_FOR_ICLOUD_ORIGINAL" { return "This original is in iCloud. Allow downloads over Wi-Fi, then resume. Your original stays in Photos." }
  if ["AUTHENTICATION_REQUIRED","HTTP_401"].contains(item.lastErrorCode ?? "") { return "Sign in again from Account, then resume this backup. Your queued items and saved progress are kept." }
- if item.lastErrorCode == "SESSION_EXPIRED" { return "The upload window expired. Retry this backup to start a new upload attempt." }
+ if item.lastErrorCode == "SESSION_EXPIRED" { return "The upload window expired. Acloud starts a new upload attempt automatically, or you can retry now." }
+ if item.lastErrorCode == "VERIFICATION_FAILED" { return "The saved copy did not match your original, so Acloud will upload it again. Your original stays in Photos." }
+ if item.lastErrorCode == "FILE_TOO_LARGE" { return "This file is larger than Acloud can back up. Your original stays in Photos." }
  if item.lastErrorCode == "HTTP_503" { return "Acloud is temporarily unavailable. Keep your original and retry later." }
  if item.lastErrorCode == "HTTP_403" { return "This backup request was not allowed. Check your account access or contact support." }
  if item.lastErrorCode == "CLOUD_QUOTA_REQUIRED" {return "Your Acloud storage is full for this backup. Review Storage and pending transfers, then resume. Freeing space on this iPad does not increase your Acloud allowance."}
