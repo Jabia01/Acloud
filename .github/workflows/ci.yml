@@ -95,3 +95,7 @@ jobs:
         working-directory: apps/ios
       - run: xcodebuild -project BackupClient.xcodeproj -scheme BackupClient -sdk iphonesimulator -configuration Debug CODE_SIGNING_ALLOWED=NO build
         working-directory: apps/ios
+      # Compile the App Store (production Release) configuration too. Example
+      # origins only; real values come from the reviewed release configuration.
+      - run: xcodebuild -project BackupClient.xcodeproj -scheme BackupClient -sdk iphonesimulator -configuration Release CODE_SIGNING_ALLOWED=NO BETA_ENVIRONMENT=production BETA_API_BASE_URL=https://api.example.com BETA_WEB_BASE_URL=https://www.example.com BETA_STORAGE_ORIGIN=https://s3.example.com build
+        working-directory: apps/ios

@@ -51,6 +51,23 @@ A failed payment never by itself causes deletion of your backups. Deleting your 
 ## Your rights
 Under the Nigeria Data Protection Act 2023 you can ask to access, correct, export or delete your data, object to or restrict processing, and withdraw consent where we rely on it. Use the account settings, the privacy request page at [FINAL URL — TO BE CONFIRMED]/privacy/request, or email our DPO. We respond within [RESPONSE PERIOD — TO BE CONFIRMED]. You may also complain to the Nigeria Data Protection Commission (ndpc.gov.ng).
 
+## The Acloud iPhone and iPad app
+- **Photos access:** the app asks for access to your Photos library so you can
+  choose what to back up and see what is already backed up. You can give full
+  or limited access and change it in iOS Settings. The app reviews your library
+  on your device and uploads only items you choose.
+- **Saving to Photos:** when you restore an item, the app asks to add it to
+  your library as a new item. It may then sync through iCloud Photos under
+  Apple's terms.
+- **Notifications:** if you allow them, transfer notifications are created on
+  your device. They do not include photo contents.
+- The app contains no advertising, analytics or tracking software and does not
+  read your live location. Location you see in a backup comes from the photo's
+  own metadata.
+- The app never deletes photos or videos from your device. Deleting your
+  account (Account > Delete account in the app, or on our website) removes your
+  cloud copies under the retention rules above, not the originals on your phone.
+
 ## Data breaches
 If a breach is likely to put your rights at risk we will notify the NDPC within 72 hours and tell you without undue delay.
 

@@ -32,8 +32,8 @@ private func backupGuidance(_ item:BackupItem)->String? {
  if item.lastErrorCode == "FILE_TOO_LARGE" { return "This file is larger than Acloud can back up. Your original stays in Photos." }
  if item.lastErrorCode == "HTTP_503" { return "Acloud is temporarily unavailable. Keep your original and retry later." }
  if item.lastErrorCode == "HTTP_403" { return "This backup request was not allowed. Check your account access or contact support." }
- if item.lastErrorCode == "CLOUD_QUOTA_REQUIRED" {return "Your Acloud storage is full for this backup. Review Storage and pending transfers, then resume. Freeing space on this iPad does not increase your Acloud allowance."}
- if item.lastErrorCode == "DEVICE_SPACE_REQUIRED" {return "This iPad needs more free space to prepare the backup. Free some device space, then resume. Your original stays in Photos."}
+ if item.lastErrorCode == "CLOUD_QUOTA_REQUIRED" {return "Your Acloud storage is full for this backup. Review Storage and pending transfers, then resume. Freeing space on this device does not increase your Acloud allowance."}
+ if item.lastErrorCode == "DEVICE_SPACE_REQUIRED" {return "This device needs more free space to prepare the backup. Free some device space, then resume. Your original stays in Photos."}
  if item.lastErrorCode == "HTTP_409" { return "Acloud could not accept this backup in its current state. Retry once; contact support if it continues." }
  switch item.state {
  case .failedRetryable: return "The backup has not been verified. Keep your original and retry when your connection is available."
