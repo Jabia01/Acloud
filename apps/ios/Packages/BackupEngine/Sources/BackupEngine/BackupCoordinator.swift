@@ -144,8 +144,17 @@ public actor BackupCoordinator {
     latest.state = .paused;latest.lastErrorCode=error as? BackupFailure == .cloudQuota ? "CLOUD_QUOTA_REQUIRED":"DEVICE_SPACE_REQUIRED";latest.nextRetryAt=nil
    } else if error as? BackupFailure == .waitingForOriginal || error as? BackupFailure == .inaccessible {
     latest.state = .paused;latest.lastErrorCode=error as? BackupFailure == .waitingForOriginal ? "WAITING_FOR_ICLOUD_ORIGINAL" : "LOCAL_ACCESS_UNAVAILABLE"
+   } else if retry.isConnectivity(error),let failure=error as? URLError {
+    // A slow or dropped connection is not a reason to give up. Without a connection, wait
+    // for the network monitor to resume the item; otherwise try again shortly. Neither
+    // consumes the attempt budget, so a weak mobile signal never becomes permanent.
+    if !network.connected{latest.state = .paused;latest.lastErrorCode="NETWORK_POLICY";latest.nextRetryAt=nil}
+    else{latest.state = .failedRetryable;latest.lastErrorCode="NETWORK_\(failure.code.rawValue)";latest.nextRetryAt=Date().addingTimeInterval(retry.delay(attempt:6))}
    } else {
-    latest.retryCount+=1;let canRetry=retry.retryable(error) && latest.retryCount<retry.maximumAttempts
+    // An expired upload window or a stored copy that failed its integrity check can only be
+    // fixed by a fresh upload attempt, which the next retry starts automatically.
+    let restart=error as? BackupFailure == .http(410) || error as? BackupFailure == .verificationFailed
+    latest.retryCount+=1;let canRetry=(retry.retryable(error) || restart) && latest.retryCount<retry.maximumAttempts
     latest.state=canRetry ? .failedRetryable : .failedPermanent
     latest.nextRetryAt=canRetry ? Date().addingTimeInterval(retry.delay(attempt:latest.retryCount)) : nil
     // Persist only bounded diagnostic codes, never server bodies or local media details.
@@ -154,8 +163,30 @@ public actor BackupCoordinator {
     else if error is DecodingError { latest.lastErrorCode="SERVER_RESPONSE_INVALID" }
     else { latest.lastErrorCode=canRetry ? "TRANSFER_RETRY" : "TRANSFER_REQUIRES_ACTION" }
    }
+   // End a server attempt that can no longer finish so its reserved space is released at once
+   // instead of after the upload window (up to seven days). Verification polling (RETRY_LIMIT)
+   // is excluded: another request may still be verifying that upload.
+   let failure=error as? BackupFailure
+   if let session=latest.sessionID,failure == .http(410) || failure == .verificationFailed || latest.state == .failedPermanent && failure != .retryLimit,await abandon(session) {
+    // Re-read after the network round trip so a newer pause or cancel always wins.
+    guard var fresh=try await queue.read(id),fresh.sessionID==session else{throw error}
+    if [.paused,.cancelled,.protected].contains(fresh.state){try await preparer.cleanup(fresh);throw error}
+    fresh.state=latest.state;fresh.retryCount=latest.retryCount;fresh.nextRetryAt=latest.nextRetryAt;fresh.lastErrorCode=latest.lastErrorCode
+    fresh.sessionID=nil;fresh.assetID=nil;fresh.bytesUploaded=0;fresh.uploadKey=UUID();try await queue.replaceParts(id,parts:[]);latest=fresh
+   }
    latest.lastFailureStage=failureStages[id]
    _=try await queue.save(latest);try await preparer.cleanup(latest);throw error
+  }
+ }
+ // Cancels a server upload attempt that cannot finish, releasing its reserved space. Returns true
+ // once the attempt is over. Never touches an attempt the server may still be verifying or has
+ // already protected; on any doubt (offline, unexpected state) it keeps the session.
+ private func abandon(_ session:UUID) async -> Bool {
+  guard let remote=try? await api.status(session) else{return false}
+  switch remote.status {
+  case .cancelled,.expired:return true
+  case .queued,.uploading,.failed:do{try await api.cancel(session);return true}catch{return false}
+  default:return false
   }
  }
  private func transferPart(_ id:UUID,sessionID:UUID,resource:PreparedResource,number:Int,size:Int)async throws {
@@ -209,7 +240,9 @@ public actor BackupCoordinator {
   if try await proof(id){return}
   if result.status == .failed {
    if result.errorCode == "STORAGE_UNAVAILABLE"{throw BackupFailure.http(503)}
-   throw BackupFailure.sourceChanged
+   // The stored copy did not match the local file. That copy is immutable, so the fix is a
+   // fresh upload attempt, never re-verifying the same object.
+   throw BackupFailure.verificationFailed
   }
   if result.status == .cancelled || result.status == .expired{throw BackupFailure.http(410)}
   // Lease may be owned by another verifier. Schedule a bounded later poll.
@@ -282,6 +315,10 @@ public actor BackupCoordinator {
    if [.preparing,.uploading].contains(item.state){var latest=try await self.queue.read(item.id) ?? item;latest.state = .queued;_=try await self.queue.save(latest)}
    // The foreground scheduler rechecks storage parts and completion before retransmission.
    if [.paused,.failedPermanent,.failedRetryable,.cancelled].contains(item.state){try await self.preparer.cleanup(item)}
+   // A permanent failure recorded while offline may still hold reserved cloud space.
+   if item.state == .failedPermanent,let session=item.sessionID,item.lastErrorCode != "RETRY_LIMIT",await self.abandon(session),var fresh=try await self.queue.read(item.id),fresh.state == .failedPermanent,fresh.sessionID==session {
+    fresh.sessionID=nil;fresh.assetID=nil;fresh.bytesUploaded=0;fresh.uploadKey=UUID();try await self.queue.replaceParts(item.id,parts:[]);_=try await self.queue.save(fresh)
+   }
   }
   // Crash before queue commit may leave an opaque managed file with no queue record.
   for url in try FileManager.default.contentsOfDirectory(at:files.directory,includingPropertiesForKeys:nil) {
