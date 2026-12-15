@@ -95,3 +95,14 @@ test('Login reports the installed app version and production builds skip the sta
  for(const path of ['Packages/BackupEngine/Sources/BackupEngine/HTTPMultipartAPI.swift','Packages/RestoreEngine/Sources/RestoreEngine/HTTPRestoreAPI.swift']){const s=await read(path);assert.equal(s.match(/forInfoDictionaryKey:"BetaDeploymentFingerprint"/g)?.length,1,path);assert.match(s,/!value\.isEmpty/);}
  assert.match(auth,/isEmpty == false/);
 });
+
+test('TestFlight workflow builds production, checks the signed app and never stores the key',async()=>{
+ const wf=await readFile(new URL('../../.github/workflows/ios-testflight.yml',import.meta.url),'utf8');
+ assert.match(wf,/^on:\n  workflow_dispatch:/m);
+ assert.match(wf,/BETA_ENVIRONMENT: production/);
+ assert.match(wf,/BETA_DEPLOYMENT_FINGERPRINT: ""/);
+ assert.match(wf,/node scripts\/beta-release-preflight\.mjs/);
+ assert.match(wf,/secrets\.APP_STORE_CONNECT_KEY_P8/);
+ assert.match(wf,/if: always\(\)\n\s+run: rm -rf "\$RUNNER_TEMP\/asc"/);
+ assert.doesNotMatch(wf,/echo[^\n]*ASC_KEY_P8/);
+});
