@@ -32,6 +32,14 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>BackgroundUploadsEnabled</key>
 	<true/>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>processing</string>
+	</array>
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>$(PRODUCT_BUNDLE_IDENTIFIER).automatic-backup</string>
+	</array>
 	<key>DisposableCleanupContext</key>
 	<false/>
 	<key>EnableFreeUpSpace</key>
@@ -46,7 +54,7 @@
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Save explicitly selected verified protected versions as new Photos items. These may sync through iCloud Photos.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Choose photo and video access for private backup and metadata review. Discovery never uploads or deletes automatically. Device cleanup is disabled in this beta.</string>
+	<string>Back up the photos and videos you choose, or new ones automatically if you turn on Automatic backup. Acloud never deletes or changes items in Photos. Device cleanup is disabled in this beta.</string>
 	<key>PHPhotoLibraryPreventAutomaticLimitedAccessAlert</key>
 	<true/>
 	<key>StorageOrigin</key>

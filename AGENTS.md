@@ -1,6 +1,7 @@
 # Engineering rules
 
 Scope: the entire repository. ACL-004 verified upload foundation is authorized by its specification; do not start ACL-005 without a specification.
+ACL-006 automatic backup is authorized by docs/specs/ACL-006_AUTOMATIC_BACKUP.md; build it in the steps that file lists.
 Use neutral internal domain names. Keep Acloud branding in configuration and display copy.
 
 1. Customer data protection and prevention of data loss take priority over feature velocity.
@@ -29,7 +30,10 @@ Use neutral internal domain names. Keep Acloud branding in configuration and dis
 Run applicable tests and builds. Record unavailable checks honestly. Never push without explicit user instruction.
 
 PhotoKit discovery must never automatically upload media, modify/delete Photos assets, infer protection, or log
-local asset identifiers, filenames, paths, contents, thumbnails or EXIF. Use only
+local asset identifiers, filenames, paths, contents, thumbnails or EXIF. The only exception is the Automatic Backup feature
+defined in ACL-006: it may queue media for upload only while the account owner's explicit, revocable opt-in is on,
+only for the scope they chose, and only through the same server-verified upload path. Turning it off stops new
+queueing immediately. It never deletes, modifies or hides Photos assets. Use only
 public metadata APIs, respect limited access and keep discovery local. Library
 removal/access loss must never authorize deletion of a future server backup.
 ACL-004 validation uses only generated/simulator-safe files. UPLOADED is not

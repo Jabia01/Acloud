@@ -47,6 +47,9 @@ public struct BackupItem: Codable, Sendable, Identifiable {
  public var lastFailureStage: String?
  public var localRemovedAfterProtection:Bool?
  public var cancellationPending = false
+ /// True when ACL-006 automatic backup queued this item. Optional so records
+ /// written before it existed still decode; nil means a manual selection.
+ public var automatic: Bool?
  public var revision = 0
  public let createdAt: Date
  public var updatedAt: Date

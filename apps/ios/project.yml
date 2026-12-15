@@ -79,6 +79,9 @@ targets:
         DevelopmentSinglePhotoBackup: true
         DevelopmentComplexMediaBackup: true
         BackgroundUploadsEnabled: true
+        # ACL-006 automatic backup fallback: background processing windows only.
+        UIBackgroundModes: [processing]
+        BGTaskSchedulerPermittedIdentifiers: [$(PRODUCT_BUNDLE_IDENTIFIER).automatic-backup]
         EnableFreeUpSpace: false
         DisposableCleanupContext: false
         UILaunchScreen: {}
@@ -86,7 +89,7 @@ targets:
           UIApplicationSupportsMultipleScenes: false
         NSLocalNetworkUsageDescription: Connect to the development backend on your local network.
         NSPhotoLibraryAddUsageDescription: Save explicitly selected and verified protected versions as new Photos items; these may sync through iCloud Photos.
-        NSPhotoLibraryUsageDescription: Review photo and video metadata. Any future development cleanup requires your explicit confirmation and may affect iCloud Photos. Customer-media cleanup is disabled.
+        NSPhotoLibraryUsageDescription: Back up the photos and videos you choose, or new ones automatically if you turn on Automatic backup. Acloud never deletes or changes items in Photos. Customer-media cleanup is disabled.
         PHPhotoLibraryPreventAutomaticLimitedAccessAlert: true
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true

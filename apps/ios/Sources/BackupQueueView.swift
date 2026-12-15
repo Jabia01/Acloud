@@ -91,6 +91,7 @@ private struct DevelopmentTestPreparer: ResourcePreparer {
  private var transport:PartURLSessionTransport?
  private var monitor:BackupNetworkMonitor?
  private var source:URL?
+ private var temporaryDirectory:URL?
  private var library:UUID?
  var previewAccount:UUID? {accountID.flatMap(UUID.init(uuidString:))}
  private var accountID:String?
@@ -141,6 +142,7 @@ private struct DevelopmentTestPreparer: ResourcePreparer {
   root=root.appendingPathComponent(boundDevice.uuidString,isDirectory:true)
   #endif
   let q=try SQLiteBackupQueue(url:root.appendingPathComponent("queue.sqlite")),files=try ManagedTemporaryFiles(directory:root.appendingPathComponent("temporary",isDirectory:true))
+  temporaryDirectory=root.appendingPathComponent("temporary",isDirectory:true)
   #if DEBUG
   let generated=root.appendingPathComponent("generated",isDirectory:true);try FileManager.default.createDirectory(at:generated,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700]);source=generated
   let key="backup_library_"+user.uuidString
@@ -268,11 +270,24 @@ private struct DevelopmentTestPreparer: ResourcePreparer {
   await action(selection:true) {
    guard self.canSelectOriginals,let queue=self.queue,let account=self.accountID.flatMap(UUID.init(uuidString:)),let device=self.deviceID,let library=self.library else{throw BackupFailure.authorization}
    #if !DEBUG
-   guard let store=self.manifestStore,let api=self.manifestAPI else{throw BackupFailure.missing}
-   let binding=ManifestBinding(accountID:account,deviceID:device,libraryID:library)
+   guard self.manifestStore != nil,self.manifestAPI != nil else{throw BackupFailure.missing}
    #endif
-   guard let summary=await BackupSelectionPolicy.process(ids,unavailableCount:unavailableCount,operation:{id in
+   guard let summary=await BackupSelectionPolicy.process(ids,unavailableCount:unavailableCount,operation:{id in await self.enqueueOne(id,account:account,device:device,library:library,queue:queue)}) else{throw BackupFailure.authorization}
+   self.selectionNotice=summary.message
+   self.startWorker()
+   #if DEBUG
+   if summary.unsupported>0{self.selectionNotice=summary.message+" Choose ordinary photos, short unedited videos, or a complete Live Photo/edited-photo test set when experimental backup is available. RAW, edited videos and unknown formats remain excluded."}
+   #endif
+  }
+ }
+
+ // One selection, manual or automatic, through the same server-verified path.
+ private func enqueueOne(_ id:String,account:UUID,device:UUID,library:UUID,queue:SQLiteBackupQueue,automatic:Bool=false) async -> BackupSelectionOutcome {
     guard self.accountID?.lowercased()==account.uuidString.lowercased(),self.deviceID==device,self.library==library else{return .failed}
+    #if !DEBUG
+    guard let store=self.manifestStore,let api=self.manifestAPI else{return .failed}
+    let binding=ManifestBinding(accountID:account,deviceID:device,libraryID:library)
+    #endif
     do {
      #if DEBUG
      let descriptor=try await PhotoKitOriginalSource().describe(id)
@@ -284,6 +299,10 @@ private struct DevelopmentTestPreparer: ResourcePreparer {
       let existing=try await planner.existing(source:snapshot,binding:binding)
       let manifest:MediaManifest
       var replaceCancelled=false
+      if let existing,automatic {
+       // Automatic backup never revives an item the person cancelled.
+       for resource in existing.resources {if try await queue.read(resource.id)?.state == .cancelled{return .existing}}
+      }
       if let existing {
        for resource in existing.resources {
         if let queued=try await queue.read(resource.id),queued.state == .cancelled {
@@ -299,15 +318,16 @@ private struct DevelopmentTestPreparer: ResourcePreparer {
       for resource in manifest.resources where resource.status != "PROTECTED" {
        if try await queue.read(resource.id)==nil{newResource=true}
       }
-      _=try await planner.enqueue(manifest,binding:binding)
+      _=try await planner.enqueue(manifest,binding:binding,automatic:automatic)
       return newResource ? .added:.existing
      }
      guard descriptor.supported,["image","video"].contains(descriptor.mediaType) else{return .unsupported}
      if descriptor.mediaType == "video" {guard let duration=descriptor.duration,duration>0,duration<=30 else{return .unsupported}}
      guard self.accountID?.lowercased()==account.uuidString.lowercased(),self.deviceID==device,self.library==library else{return .failed}
      var item=BackupItem(libraryID:library,localAssetIdentifier:id,mediaType:descriptor.mediaType)
-     item.accountID=account;item.deviceID=device
+     item.accountID=account;item.deviceID=device;if automatic{item.automatic=true}
      if let previous=try await queue.find(library:library,localID:id),previous.state == .cancelled {
+      if automatic{return .existing}
       guard let engine=self.engine else{throw BackupFailure.missing}
       let fresh=try await engine.restartCancelled(previous.id)
       return fresh==previous.id ? .existing:.added
@@ -320,6 +340,10 @@ private struct DevelopmentTestPreparer: ResourcePreparer {
       let existing=try await planner.existing(source:snapshot,binding:binding)
       let manifest:MediaManifest
       var replaceCancelled=false
+      if let existing,automatic {
+       // Automatic backup never revives an item the person cancelled.
+       for resource in existing.resources {if try await queue.read(resource.id)?.state == .cancelled{return .existing}}
+      }
       if let existing {
        for resource in existing.resources {
         if let queued=try await queue.read(resource.id),queued.state == .cancelled {
@@ -335,7 +359,7 @@ private struct DevelopmentTestPreparer: ResourcePreparer {
      for resource in manifest.resources where resource.status != "PROTECTED" {
       if try await queue.read(resource.id) == nil{hasNewResource=true}
      }
-     _=try await planner.enqueue(manifest,binding:binding)
+     _=try await planner.enqueue(manifest,binding:binding,automatic:automatic)
      return hasNewResource ? .added:.existing
      #endif
     }catch let failure as BackupFailure {
@@ -343,13 +367,44 @@ private struct DevelopmentTestPreparer: ResourcePreparer {
     }catch let failure as ManifestFailure {
      switch failure {case .unsupported,.fidelityPending:return .unsupported;default:return .failed}
     }catch{return .failed}
-   }) else{throw BackupFailure.authorization}
-   self.selectionNotice=summary.message
-   self.startWorker()
-   #if DEBUG
-   if summary.unsupported>0{self.selectionNotice=summary.message+" Choose ordinary photos, short unedited videos, or a complete Live Photo/edited-photo test set when experimental backup is available. RAW, edited videos and unknown formats remain excluded."}
-   #endif
+ }
+
+ // ACL-006 automatic backup hooks. They never touch busy or selectionNotice, so
+ // manual selections and their messages stay separate from automatic queueing.
+ struct AutomaticContext {
+  let account:UUID,device:UUID,library:UUID
+  let queue:SQLiteBackupQueue
+  let api:HTTPMultipartAPI
+  let temporaryDirectory:URL?
+ }
+ func automaticContext() async -> AutomaticContext? {
+  do{try await connect()}catch{return nil}
+  guard canSelectOriginals,let queue,let api=manifestAPI,let account=accountID.flatMap(UUID.init(uuidString:)),let device=deviceID,let library else{return nil}
+  return AutomaticContext(account:account,device:device,library:library,queue:queue,api:api,temporaryDirectory:temporaryDirectory)
+ }
+ struct AutomaticEnqueueResult {var handled=Set<String>();var added=0;var stoppedEarly=false}
+ /// Queues items one at a time and stops as soon as consent is withdrawn, the
+ /// account changes or the server pushes back. Unhandled items stay pending.
+ func enqueueAutomatic(_ ids:[String],context:AutomaticContext,stillAllowed:()->Bool) async -> AutomaticEnqueueResult {
+  var result=AutomaticEnqueueResult(),failures=0
+  for id in ids {
+   guard stillAllowed(),!Task.isCancelled,accountID?.lowercased()==context.account.uuidString.lowercased(),deviceID==context.device,library==context.library else{result.stoppedEarly=true;break}
+   switch await enqueueOne(id,account:context.account,device:context.device,library:context.library,queue:context.queue,automatic:true) {
+   case .added:result.added+=1;result.handled.insert(id)
+   case .existing,.unsupported,.inaccessible:result.handled.insert(id)
+   case .rejected(let code) where [401,402,403,409,429].contains(code) || code>=500:result.stoppedEarly=true
+   case .rejected,.failed:failures+=1
+   }
+   if result.stoppedEarly || failures>=3{result.stoppedEarly=true;break}
   }
+  if result.added>0{transferAnchor=nil;startWorker();await refresh()}
+  return result
+ }
+ /// Lets a background processing window prepare and hand off queued work.
+ func drainForBackgroundTask() async {
+  do{try await connect()}catch{return}
+  startWorker()
+  await worker?.value
  }
 
  func reconcileManifests()async{
@@ -420,11 +475,13 @@ private struct DevelopmentTestPreparer: ResourcePreparer {
   do{try await connect();startWorker(requestAnotherPass:false);await refresh()}catch AccountAPIError.unauthorized{message="Sign in again from Account. Your queued backups are kept."}catch{message="Waiting for a connection. Check Account if this continues."}
  }
  func stopForSignOut() async throws {
+  // ACL-006: signing out (or into another account) turns automatic backup off.
+  AutomaticBackupController.shared.revoke(.signedOut)
   connectionGate.suspend()
   AcloudPreviewRegistry.shared.clear();alertsSuspended=true;TransferNotifications.shared.signOut()
   let previousWorker=worker,previousEngine=engine,previousTransport=transport
   previousWorker?.cancel()
-  monitor=nil;engine=nil;transport=nil;queue=nil;manifestStore=nil;manifestAPI=nil;preservationBinding=nil
+  monitor=nil;engine=nil;transport=nil;queue=nil;manifestStore=nil;manifestAPI=nil;preservationBinding=nil;temporaryDirectory=nil
   manifests=[];accountID=nil;deviceID=nil;canSelectOriginals=false;complexBackupTestAvailable=false
   items=[];summary=[:];transferAnchor=nil;hasOlderTransfers=false;showingOlderTransfers=false
   var pauseError:Error?
@@ -456,6 +513,7 @@ struct BackupQueueView:View {
  @ObservedObject private var model=BackupQueueModel.shared
  @ObservedObject private var cloudStorage=StorageScreen.model
  @ObservedObject private var thumbnailSync=AcloudThumbnailSyncStatus.shared
+ @ObservedObject private var automatic=AutomaticBackupController.shared
  private enum PickerSelection:String,Identifiable {case photo,video,originals;var id:String{rawValue}}
  @State private var pickerSelection:PickerSelection?
  @AppStorage("backupBrowserMode") private var browserMode="gallery"
@@ -477,7 +535,7 @@ struct BackupQueueView:View {
    return a.id<b.id
   }
  }
- private enum QueueFilter:String,CaseIterable {case all="All transfers",active="In progress",attention="Needs attention",verified="Verified"}
+ private enum QueueFilter:String,CaseIterable {case all="All transfers",active="In progress",attention="Needs attention",verified="Verified",automatic="Automatic"}
  @State private var queueFilter:QueueFilter = .all
  @State private var transferFilter:AcloudMediaFilter = .all
  private var visibleTransfers:[BackupItem] {model.items.filter {item in
@@ -487,6 +545,7 @@ struct BackupQueueView:View {
   case .active:return ![.protected,.cancelled,.paused,.failedRetryable,.failedPermanent].contains(item.state)
   case .attention:return [.paused,.failedRetryable,.failedPermanent].contains(item.state)
   case .verified:return item.state == .protected
+  case .automatic:return item.automatic == true
   }
  }}
  private var protectedCount:Int {model.summary[.protected] ?? 0}
@@ -500,6 +559,14 @@ struct BackupQueueView:View {
     }
     Section {
      Picker("Browse backups",selection:$browserMode){Text("Recent saves").tag("gallery");Text("Transfers").tag("transfers")}.pickerStyle(.segmented)
+    }
+    Section {
+     NavigationLink {AutomaticBackupSettingsView()} label: {
+      VStack(alignment:.leading,spacing:4) {
+       Label(automatic.isOn ? "Automatic backup is on":"Automatic backup is off",systemImage:automatic.isOn ? "arrow.triangle.2.circlepath.icloud.fill":"arrow.triangle.2.circlepath.icloud")
+       Text(automatic.status).font(.caption).foregroundStyle(.secondary)
+      }
+     }
     }
     if browserMode == "transfers" {
     Section {
@@ -627,7 +694,7 @@ struct BackupQueueView:View {
  }
  private func transferRow(_ item:BackupItem)->some View {
   VStack(alignment:.leading,spacing:12) {
-   AcloudMediaHeader(type:item.mediaType,reference:item.id,localID:item.state == .protected ? nil:(item.mediaResourceBinding?.sourceLocalID ?? item.originalManifest?.source.localID ?? (item.mediaType == "test" ? nil:item.localAssetIdentifier)),previewSource:item.state == .protected ? .backupVersion:.device,sourceCaptureDate:item.originalManifest?.source.creation,previewAccount:item.state == .protected ? model.previewAccount:nil,previewAsset:item.assetID,previewChecksum:item.expectedChecksum,dateLabel:"Backup added",date:item.createdAt,detail:item.mediaType == "test" ? "Generated or supporting file":nil)
+   AcloudMediaHeader(type:item.mediaType,reference:item.id,localID:item.state == .protected ? nil:(item.mediaResourceBinding?.sourceLocalID ?? item.originalManifest?.source.localID ?? (item.mediaType == "test" ? nil:item.localAssetIdentifier)),previewSource:item.state == .protected ? .backupVersion:.device,sourceCaptureDate:item.originalManifest?.source.creation,previewAccount:item.state == .protected ? model.previewAccount:nil,previewAsset:item.assetID,previewChecksum:item.expectedChecksum,dateLabel:"Backup added",date:item.createdAt,detail:item.mediaType == "test" ? "Generated or supporting file":item.automatic == true ? "Added automatically":nil)
    Label(item.state.displayTitle,systemImage:item.state == .protected ? "checkmark.shield.fill":item.state == .failedPermanent || item.state == .failedRetryable ? "exclamationmark.circle":"arrow.up.circle")
     .font(.subheadline.weight(.semibold)).foregroundStyle(item.state == .protected ? AcloudStyle.accent:Color.primary)
    if item.state != .cancelled {
