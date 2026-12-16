@@ -76,6 +76,10 @@ SMTP_FROM=
 # Monitored inbox that receives integrity, outage and dead-job alerts.
 ALERT_EMAIL_TO=
 
+# Worker only: optional outside dead-man monitor (e.g. healthchecks.io) pinged
+# after each clean worker run. https only.
+WORKER_HEARTBEAT_URL=
+
 # --- Staff console ---
 ADMIN_MFA_REQUIRED=true
 INTERNAL_ADMIN_ENABLED=true
