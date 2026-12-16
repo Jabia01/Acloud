@@ -1,0 +1,6 @@
+import {test} from 'node:test';import assert from 'node:assert/strict';import {EventEmitter} from 'node:events';
+import {heartbeatUrl,ping,supervise} from '../supervise-worker.mjs';
+test('heartbeat URL is optional and must be plain https',()=>{assert.equal(heartbeatUrl(''),undefined);assert.equal(heartbeatUrl('https://hc-ping.com/abc'),'https://hc-ping.com/abc');for(const bad of ['http://hc-ping.com/a','https://u:p@hc-ping.com/a','https://localhost/a','not a url'])assert.throws(()=>heartbeatUrl(bad));});
+test('ping never throws and reports failure',async()=>{assert.equal(await ping(undefined),false);assert.equal(await ping('https://x.example/a',async()=>{throw new Error('down');}),false);assert.equal(await ping('https://x.example/a',async()=>({ok:true})),true);});
+function run(codes){const controller=new AbortController(),pings=[];let n=0;const spawnWorker=()=>{const c=new EventEmitter();c.kill=()=>{};const code=codes[n++];setImmediate(()=>{c.emit('exit',code);if(n>=codes.length)controller.abort();});return c;};return supervise({signal:controller.signal,spawnWorker,delay:1,url:'https://hc.example/p',fetchImpl:async u=>{pings.push(u);return{ok:true};}}).then(()=>({pings,n}));}
+test('pings only after clean runs and keeps restarting',async()=>{const {pings,n}=await run([0,1,0]);assert.equal(n,3);assert.equal(pings.length,1);});

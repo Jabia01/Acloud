@@ -12,7 +12,7 @@ export class MemoryRateLimitStore extends RateLimitStore{
  constructor(@Inject(DatabaseService)private db:DatabaseService){super();}
  async consume(key:string,limit:number,windowSeconds:number){return this.db.transaction(async c=>{
   // Bound cardinality under concurrent first-use keys. Existing-key updates serialize only their row.
-  if(!(await c.query('SELECT key_hash FROM distributed_limits WHERE key_hash=$1',[key])).rowCount){await c.query('SELECT pg_advisory_xact_lock(101001)');if(Number((await c.query('SELECT count(*) n FROM distributed_limits')).rows[0].n)>=limitSetting('RATE_LIMIT_MAX_KEYS',100000,1000000))return false;}
+  if(!(await c.query('SELECT key_hash FROM distributed_limits WHERE key_hash=$1',[key])).rowCount){await c.query('SELECT pg_advisory_xact_lock(101001)');const max=limitSetting('RATE_LIMIT_MAX_KEYS',100000,1000000),count=async()=>Number((await c.query('SELECT count(*) n FROM distributed_limits')).rows[0].n);if(await count()>=max){await c.query('DELETE FROM distributed_limits WHERE expires_at<=now()');if(await count()>=max)return false;}}
   const r=(await c.query(`INSERT INTO distributed_limits(key_hash,count,expires_at) VALUES($1,1,now()+$3*interval '1 second') ON CONFLICT(key_hash) DO UPDATE SET count=CASE WHEN distributed_limits.expires_at<=now() THEN 1 ELSE LEAST(distributed_limits.count+1,$2+1) END,expires_at=CASE WHEN distributed_limits.expires_at<=now() THEN now()+$3*interval '1 second' ELSE distributed_limits.expires_at END RETURNING count`,[key,limit,windowSeconds])).rows[0];return r.count<=limit;
  });}
 }
@@ -22,6 +22,9 @@ export class MemoryRateLimitStore extends RateLimitStore{
  key(category:string,identity:string){return createHmac('sha256',this.secret).update(category+'\0'+identity.slice(0,512)).digest('hex');}
  async check(category:string,identity:string,limit:number,window=60){try{if(!await this.store.consume(this.key(category,identity),limit,window))throw new HttpException('Too many requests',429);}catch(e){if(e instanceof HttpException)throw e;throw new ServiceUnavailableException('Request protection unavailable');}}
 }
+// Guards that keep their own limits use the shared Postgres store whenever it is
+// configured, so limits survive restarts and hold across API replicas.
+export function sharedLimiter(limiter?:DistributedRateLimiter){return process.env.RATE_LIMIT_BACKEND==='postgres'&&limiter?limiter:undefined;}
 @Injectable() export class ProductionRateGuard implements CanActivate{
  constructor(@Inject(DistributedRateLimiter)private limiter:DistributedRateLimiter,@Inject(DatabaseService)private db:DatabaseService){}
  async canActivate(ctx:ExecutionContext){const r=ctx.switchToHttp().getRequest(),action=ctx.getClass().name+'.'+ctx.getHandler().name,prod=process.env.NODE_ENV==='production',auth=/login|register|forgot|reset|resend|challenge|redeem/i.test(action)||/^PrivacyController\.(request|export|cancel)$/.test(action),mutation=r.method!=='GET';
