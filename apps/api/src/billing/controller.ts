@@ -1,4 +1,5 @@
-import {Body,Controller,Get,Headers,HttpCode,Inject,Param,Post,Query,Req,UseGuards,CanActivate,ExecutionContext,Injectable,HttpException} from '@nestjs/common';
+import {Body,Controller,Get,Headers,HttpCode,Inject,Param,Post,Query,Req,UseGuards,CanActivate,ExecutionContext,Injectable,HttpException,Optional} from '@nestjs/common';
+import {DistributedRateLimiter,sharedLimiter} from '../hardening/limiter';
 import type {RawBodyRequest} from '@nestjs/common';
 import type {Request} from 'express';
 import {SessionGuard,type AuthRequest} from '../auth/session.guard';
@@ -8,7 +9,7 @@ import {AdminService} from '../admin/service';
 import {DatabaseService} from '../database.service';
 import {uuid} from '../auth/input';
 @Injectable()
-export class BillingRateLimit implements CanActivate {private buckets=new Map<string,{n:number,end:number}>();canActivate(ctx:ExecutionContext){const r=ctx.switchToHttp().getRequest<AuthRequest>(),key=r.principal.userId,now=Date.now();let b=this.buckets.get(key);if(!b||b.end<now){if(this.buckets.size>=10000){for(const[k,v]of this.buckets)if(v.end<now)this.buckets.delete(k);if(this.buckets.size>=10000)throw new HttpException('Too many requests',429);}this.buckets.set(key,b={n:0,end:now+60000});}if(++b.n>10)throw new HttpException('Too many requests',429);return true;}}
+export class BillingRateLimit implements CanActivate {private buckets=new Map<string,{n:number,end:number}>();constructor(@Optional()@Inject(DistributedRateLimiter)private readonly limiter?:DistributedRateLimiter){}canActivate(ctx:ExecutionContext):boolean|Promise<boolean>{const r=ctx.switchToHttp().getRequest<AuthRequest>(),key=r.principal.userId,shared=sharedLimiter(this.limiter);if(shared)return shared.check('billing:mutation',key,10,60).then(()=>true);const now=Date.now();let b=this.buckets.get(key);if(!b||b.end<now){if(this.buckets.size>=10000){for(const[k,v]of this.buckets)if(v.end<now)this.buckets.delete(k);if(this.buckets.size>=10000)throw new HttpException('Too many requests',429);}this.buckets.set(key,b={n:0,end:now+60000});}if(++b.n>10)throw new HttpException('Too many requests',429);return true;}}
 @Controller('billing')
 export class BillingController{
  constructor(@Inject(BillingService)private readonly service:BillingService){}

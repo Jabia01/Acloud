@@ -20,3 +20,34 @@ describe('abuse controls', () => {
     expect(() => limiter.canActivate(context('register', '127.0.0.1', 'fresh@example.invalid'))).toThrow();
   });
 });
+describe('shared limiter for auth, staff and billing guards', () => {
+  const { HttpException } = jest.requireActual('@nestjs/common');
+  const original = process.env.RATE_LIMIT_BACKEND;
+  afterEach(() => { process.env.RATE_LIMIT_BACKEND = original; });
+  function store(limit: number) {
+    const counts = new Map<string, number>(); const calls: string[] = [];
+    return { calls, check: async (category: string, identity: string, max: number) => { calls.push(category); const k = category + identity; const n = (counts.get(k) ?? 0) + 1; counts.set(k, n); if (n > Math.min(max, limit)) throw new HttpException('Too many requests', 429); } };
+  }
+  it('auth uses the Postgres store when configured, so two API instances share one count', async () => {
+    process.env.RATE_LIMIT_BACKEND = 'postgres';
+    const shared = store(1000);
+    const a = new AuthRateLimit(undefined, shared as never), b = new AuthRateLimit(undefined, shared as never);
+    for (let i = 0; i < 15; i++) await (i % 2 ? a : b).canActivate(context('login', '127.0.0.1'));
+    await expect(Promise.resolve(a.canActivate(context('login', '127.0.0.1')))).rejects.toThrow('Too many requests');
+    expect(shared.calls).toContain('auth:login:account');
+  });
+  it('auth keeps the in-memory path when Postgres is not configured', () => {
+    delete process.env.RATE_LIMIT_BACKEND;
+    const shared = store(0);
+    expect(new AuthRateLimit(undefined, shared as never).canActivate(context('login', '127.0.0.1'))).toBe(true);
+    expect(shared.calls).toEqual([]);
+  });
+  it('billing uses the shared store per account', async () => {
+    process.env.RATE_LIMIT_BACKEND = 'postgres';
+    const { BillingRateLimit } = await import('../src/billing/controller');
+    const shared = store(1000), guard = new BillingRateLimit(shared as never);
+    const ctx = { switchToHttp: () => ({ getRequest: () => ({ principal: { userId: 'u1' } }) }) } as unknown as ExecutionContext;
+    for (let i = 0; i < 10; i++) await guard.canActivate(ctx);
+    await expect(Promise.resolve(guard.canActivate(ctx))).rejects.toThrow('Too many requests');
+  });
+});
