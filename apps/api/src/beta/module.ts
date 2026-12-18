@@ -29,7 +29,9 @@ import {Body,Controller,Get,Global,Inject,Module,Param,Post,Req,UseGuards,UseInt
  // the named kill switch and recorded acceptance evidence.
  private async launchRequest(r:any,method:string,path:string){const launch=launchConfiguration()!;const closed=()=>{throw new ServiceUnavailableException('Acloud is not open yet');};
   if(path.startsWith('/internal/')){await this.policy.gates(['STAFF_MFA']);if(method==='POST'&&!['/internal/login','/internal/auth/challenge','/internal/logout','/internal/beta/switch'].includes(path))await this.policy.open('admin_mutation');return true;}
-  if(path==='/beta/redeem'||path.startsWith('/storage/free-up-space'))throw new ForbiddenException('Not available');
+  // Free Up Space stays off in production. The read-only policy answers
+  // enabled:false so the app's Storage screen can load; every mutation is refused.
+  if(path==='/beta/redeem'||path.startsWith('/storage/free-up-space')&&!(method==='GET'&&path==='/storage/free-up-space/policy'))throw new ForbiddenException('Not available');
   if(method!=='POST')return true;
   if(path==='/auth/register'){if(!launch.enabled)closed();await this.policy.open('registration');return true;}
   if(['/billing/checkout','/billing/plan-change','/billing/plan-change/undo'].includes(path)){if(!launch.enabled)closed();await this.policy.open('checkout');await this.policy.requireAdmission('PAYMENTS');return true;}
