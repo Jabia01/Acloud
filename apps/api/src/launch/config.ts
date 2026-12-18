@@ -57,9 +57,12 @@ export function releaseBinding(e:NodeJS.ProcessEnv=process.env):{scope:'BETA'|'L
 
 export const launchOnlyGates=['SUPPORT','DELETION','NDPA'] as const;
 export const billingGates=['PAYSTACK','APPROVED_PRICES','BILLING_REVIEW','WEBHOOK','BILLING_WORKER','PAYMENT_SUPPORT'] as const;
-// Waived only in the OWNER_TEST phase: the device and distribution checks that
-// the owner test itself produces evidence for, and the public-launch checks.
-// Infrastructure, security, storage and connector gates still apply.
-export const ownerTestWaivedGates=['IPHONE','DISTRIBUTION','APPLE_DEVICE','PHOTOKIT_RESTORE','LEGAL',...launchOnlyGates] as const;
+// Waived only in the OWNER_TEST phase: the device, distribution and native
+// connector checks that the owner test itself produces evidence for, the
+// database BACKUP check (owner test admits only the owner's test photos, at
+// most 5 accounts), and the public-launch checks. Infrastructure, security,
+// storage and audit gates still apply. Every waived gate is required again for
+// LAUNCH_PHASE=PUBLIC.
+export const ownerTestWaivedGates=['BACKUP','NATIVE_CONNECTOR','IPHONE','DISTRIBUTION','APPLE_DEVICE','PHOTOKIT_RESTORE','LEGAL',...launchOnlyGates] as const;
 export function waivedGates(e:NodeJS.ProcessEnv=process.env):readonly string[]{if(e.LAUNCH_PHASE!=='OWNER_TEST')return[];const launch=launchConfiguration(e);return launch?.enabled&&launch.phase==='OWNER_TEST'?ownerTestWaivedGates:[];}
 export function launchGates(e:NodeJS.ProcessEnv=process.env){const waived=waivedGates(e);return [...mandatoryGates,'B2','NATIVE_CONNECTOR','IPHONE','DISTRIBUTION',...launchOnlyGates,...(e.BILLING_ENABLED==='true'?billingGates:[])].filter(g=>!waived.includes(g));}

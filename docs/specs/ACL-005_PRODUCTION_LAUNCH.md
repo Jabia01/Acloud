@@ -221,6 +221,8 @@ and media are untouched.
   lets the owner test TestFlight builds on production before the device gates
   can exist. It requires `LAUNCH_ADMISSION=INVITE`, `LAUNCH_MAX_ACCOUNTS` of 1-5
   and billing off, and waives `IPHONE`, `DISTRIBUTION`, `APPLE_DEVICE`,
+  `BACKUP` and `NATIVE_CONNECTOR` (owner decision, test photos only; both
+  required again for PUBLIC),
   `PHOTOKIT_RESTORE`, `LEGAL`, `SUPPORT`, `DELETION` and `NDPA` for startup,
   uploads and the REAL_MEDIA/RESTORE admissions only. All other gates, switches,
   notice acceptance, verification and quotas still apply. Steps:
