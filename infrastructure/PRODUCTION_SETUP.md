@@ -45,13 +45,16 @@ bucket, key, sender domain, Paystack key or admin account.
 ## Pre-launch owner test (TestFlight on production)
 
 To test TestFlight builds against production before the public launch, use
-`LAUNCH_PHASE=OWNER_TEST`. It exists because the `IPHONE` and `DISTRIBUTION`
-gates describe this very test, so they cannot be PASS beforehand.
+`LAUNCH_PHASE=OWNER_TEST`. It exists because the `IPHONE`, `DISTRIBUTION` and
+`NATIVE_CONNECTOR` gates describe this very test, so they cannot be PASS
+beforehand. `BACKUP` is also waived because owner test admits only the owner's
+test photos on at most 5 accounts; production database backups and a restore
+drill are still required before `LAUNCH_PHASE=PUBLIC`.
 
 1. Record PASS evidence for the gates that still apply: `INFRASTRUCTURE`,
-   `HOSTED_API`, `HOSTED_DB`, `EMAIL`, `WORKERS`, `BACKUP`, `ALERTS`, `AUDIT`,
-   `STAFF_MFA`, `SECURITY_REVIEW`, `B2`, `NATIVE_CONNECTOR` (and `SECURE_DOWNLOAD`
-   to test restore). Use `scripts/beta-acceptance.mjs` from a local machine.
+   `HOSTED_API`, `HOSTED_DB`, `EMAIL`, `WORKERS`, `ALERTS`, `AUDIT`,
+   `STAFF_MFA`, `SECURITY_REVIEW`, `B2` (and `SECURE_DOWNLOAD` to test
+   restore). Use `scripts/beta-acceptance.mjs` from a local machine.
 2. On the Railway API and worker set `LAUNCH_PHASE=OWNER_TEST`,
    `LAUNCH_ADMISSION=INVITE`, `LAUNCH_MAX_ACCOUNTS=2` (at most 5),
    `BILLING_ENABLED=false`, a `LAUNCH_NOTICE_VERSION`, then
@@ -62,8 +65,9 @@ gates describe this very test, so they cannot be PASS beforehand.
    up on the website with that email and verify it.
 4. Install the TestFlight build and sign in. Backups work once the `uploads`
    and `multipart` switches are open; restore also needs `RESTORE_ENABLED=true`.
-5. When the iPhone and distribution checks pass, record `IPHONE` and
-   `DISTRIBUTION`. For the public launch, record the remaining gates and set
+5. When the iPhone and distribution checks pass, record `IPHONE`,
+   `DISTRIBUTION` and `NATIVE_CONNECTOR`. Set up production database backups
+   and a restore drill, then record `BACKUP`. For the public launch, record the remaining gates and set
    `LAUNCH_PHASE=PUBLIC` and `LAUNCH_ADMISSION=OPEN`.
 
 Use generated or personal test photos only; no customer data is admitted.
