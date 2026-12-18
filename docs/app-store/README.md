@@ -109,19 +109,67 @@ App Review uses the live production service, so these must be true first.
 6. **Physical iPhone test** of a Release build against production. PhotoKit
    upload on a physical iPhone is still UNVALIDATED (AGENTS.md).
 
-## After Apple approves the membership
+## After Apple approves the membership: TestFlight
 
-These need the account and are not done yet:
+The membership was approved on 15 December 2026. Builds are made and uploaded
+by the **iOS TestFlight upload** GitHub Actions workflow
+(`.github/workflows/ios-testflight.yml`) on a GitHub Mac, so no local Mac is
+needed. It archives the production configuration, signs it with an App Store
+Connect API key, runs the release preflight on the signed app and uploads it.
+The build number is the workflow run number, so every upload is higher.
 
-1. Note the Team ID; set `BETA_DEVELOPMENT_TEAM`.
-2. Register the App ID `com.useacloud.app` (Certificates, Identifiers & Profiles).
-   No extra capabilities are needed.
-3. Create the app record in App Store Connect: name, primary language English
-   (U.K.) or (U.S.), bundle ID, SKU (for example `acloud-ios`).
-4. Fill in App Privacy from privacy-label.md, the age rating questionnaire,
+Owner steps, in order:
+
+1. **Agreements.** App Store Connect > Business: accept the latest Program
+   License Agreement. The Free Apps agreement is enough (the app is free); no
+   bank or tax forms are needed for a free app.
+2. **Team ID.** developer.apple.com > Account > Membership details. Save it as
+   the repository variable `IOS_DEVELOPMENT_TEAM`.
+3. **App ID.** Certificates, Identifiers & Profiles > Identifiers > + > App IDs:
+   explicit bundle ID `com.useacloud.app`, description "Acloud". Tick no extra
+   capabilities.
+4. **App record.** App Store Connect > Apps > + > New App: platform iOS, name
+   "Acloud: Photo & Video Backup", primary language English, bundle ID
+   `com.useacloud.app`, SKU `acloud-ios`, full access.
+5. **API key.** App Store Connect > Users and Access > Integrations > App Store
+   Connect API > Team Keys > +, access **Admin** (needed so the workflow can
+   create the distribution certificate and profile). Download the `.p8` once.
+   Add repository secrets `APP_STORE_CONNECT_KEY_ID`,
+   `APP_STORE_CONNECT_ISSUER_ID` and `APP_STORE_CONNECT_KEY_P8` (the whole file
+   text). Never paste the key into chat or commit it.
+6. **Backend variables.** Repository variables `IOS_API_BASE_URL`,
+   `IOS_WEB_BASE_URL` and `IOS_STORAGE_ORIGIN`, pointing at production. The
+   preflight refuses staging hosts.
+7. **Run the workflow.** GitHub > Actions > iOS TestFlight upload > Run
+   workflow. Untick "Upload" for a dry run first.
+8. **TestFlight.** When the build finishes processing, answer the export
+   compliance question if asked (the build already declares no non-exempt
+   encryption), add yourself to an internal testing group and install from the
+   TestFlight app. External testers need Beta App Review and the review notes
+   in listing.md.
+
+### What a TestFlight build needs from the server
+
+The build talks only to production. Staging cannot serve it: the staging
+Railway wrapper keeps beta mode off, so staging refuses backups from Release
+builds (Debug builds use the owner device test mode instead).
+
+| To... | Production needs |
+| --- | --- |
+| Install and open the app | Nothing |
+| Sign in | Production API and website deployed, all 20 migrations run, grants applied, and an account. Accounts can only be created once `LAUNCH_ENABLED=true` (use `LAUNCH_ADMISSION=INVITE` to keep it to invited emails while testing) |
+| Back up | `LAUNCH_ENABLED=true`, every launch gate recorded for the production environment and release, the uploads and multipart switches open, the account verified and the current notice accepted |
+| Restore | The above plus `RESTORE_ENABLED=true` and the RESTORE admission |
+
+Open question: the launch gates include `IPHONE` and `DISTRIBUTION`, which
+describe this very TestFlight test, yet backups are refused until every gate is
+recorded. So the first real-iPhone backup test cannot run without recording
+those two first. This needs an owner decision (for example, an invite-only
+owner test window that does not require them) before code changes.
+
+## Submitting for App Store review
+
+1. Fill in App Privacy from privacy-label.md, the age rating questionnaire,
    pricing "Free", and availability (start with Nigeria, add others when the
    legal review allows).
-5. Archive, run the preflight, upload with Xcode Organizer or Transporter.
-6. TestFlight: internal testing first (no review), then external testers
-   (needs Beta App Review).
-7. Add screenshots and listing text, attach the build, submit for review.
+2. Add screenshots and listing text, attach a TestFlight build, submit.

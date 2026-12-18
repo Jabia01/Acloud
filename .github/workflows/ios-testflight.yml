@@ -1,0 +1,113 @@
+name: iOS TestFlight upload
+# Builds the App Store (production) configuration on a GitHub Mac, signs it
+# with an App Store Connect API key, checks it with the release preflight and
+# uploads it to TestFlight. Runs only when started by hand.
+#
+# Repository secrets (Settings > Secrets and variables > Actions > Secrets):
+#   APP_STORE_CONNECT_KEY_ID       Key ID of an App Store Connect API key (Admin role)
+#   APP_STORE_CONNECT_ISSUER_ID    Issuer ID shown above the keys list
+#   APP_STORE_CONNECT_KEY_P8       Full text of the downloaded AuthKey_<id>.p8 file
+# Repository variables (same page, Variables tab):
+#   IOS_DEVELOPMENT_TEAM           10-character Team ID
+#   IOS_API_BASE_URL               e.g. https://api.useacloud.com
+#   IOS_WEB_BASE_URL               e.g. https://useacloud.com
+#   IOS_STORAGE_ORIGIN             production Backblaze B2 S3 endpoint
+on:
+  workflow_dispatch:
+    inputs:
+      upload:
+        description: Upload to TestFlight (untick to only build and check)
+        type: boolean
+        default: true
+permissions:
+  contents: read
+concurrency:
+  group: ios-testflight
+  cancel-in-progress: false
+jobs:
+  testflight:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    env:
+      BETA_ENVIRONMENT: production
+      BETA_BUNDLE_IDENTIFIER: com.useacloud.app
+      BETA_DEVELOPMENT_TEAM: ${{ vars.IOS_DEVELOPMENT_TEAM }}
+      BETA_API_BASE_URL: ${{ vars.IOS_API_BASE_URL }}
+      BETA_WEB_BASE_URL: ${{ vars.IOS_WEB_BASE_URL }}
+      BETA_STORAGE_ORIGIN: ${{ vars.IOS_STORAGE_ORIGIN }}
+      BETA_DEPLOYMENT_FINGERPRINT: ""
+      ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+      # Each upload needs a higher build number; the run number always grows.
+      BUILD_NUMBER: ${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Check release settings before using the Mac
+        run: node -e "import('./scripts/beta-release-preflight.mjs').then(m=>m.validateRelease(process.env))"
+      - name: Select Xcode 26 or later (App Store upload requirement)
+        run: |
+          xcode="$(ls -d /Applications/Xcode_2[6-9]*.app 2>/dev/null | sort -V | tail -n 1)"
+          test -n "$xcode" || { echo "No Xcode 26+ on this runner"; exit 1; }
+          sudo xcode-select -s "$xcode/Contents/Developer"
+          xcodebuild -version
+      - name: Write the API key to a private temporary file
+        env:
+          ASC_KEY_P8: ${{ secrets.APP_STORE_CONNECT_KEY_P8 }}
+        run: |
+          test -n "$ASC_KEY_ID" && test -n "$ASC_ISSUER_ID" && test -n "$ASC_KEY_P8" || { echo "App Store Connect API key secrets are missing"; exit 1; }
+          dir="$RUNNER_TEMP/asc"; mkdir -m 700 "$dir"
+          printf '%s\n' "$ASC_KEY_P8" > "$dir/AuthKey_$ASC_KEY_ID.p8"; chmod 600 "$dir/AuthKey_$ASC_KEY_ID.p8"
+          echo "ASC_KEY_PATH=$dir/AuthKey_$ASC_KEY_ID.p8" >> "$GITHUB_ENV"
+      - run: brew install xcodegen
+      - run: xcodegen generate
+        working-directory: apps/ios
+      - name: Archive (Release, production)
+        working-directory: apps/ios
+        run: |
+          xcodebuild -project BackupClient.xcodeproj -scheme BackupClient -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/Acloud.xcarchive" \
+            -allowProvisioningUpdates -authenticationKeyPath "$ASC_KEY_PATH" \
+            -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+            BETA_ENVIRONMENT=production BETA_DEPLOYMENT_FINGERPRINT= \
+            BETA_BUNDLE_IDENTIFIER="$BETA_BUNDLE_IDENTIFIER" BETA_DEVELOPMENT_TEAM="$BETA_DEVELOPMENT_TEAM" \
+            BETA_API_BASE_URL="$BETA_API_BASE_URL" BETA_WEB_BASE_URL="$BETA_WEB_BASE_URL" \
+            BETA_STORAGE_ORIGIN="$BETA_STORAGE_ORIGIN" CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+            archive
+      - name: Export the App Store build
+        run: |
+          cat > "$RUNNER_TEMP/ExportOptions.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>export</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>teamID</key><string>${BETA_DEVELOPMENT_TEAM}</string>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+            <key>uploadSymbols</key><true/>
+          </dict></plist>
+          EOF
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/Acloud.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" -exportPath "$RUNNER_TEMP/export" \
+            -allowProvisioningUpdates -authenticationKeyPath "$ASC_KEY_PATH" \
+            -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+      - name: Release preflight on the signed app
+        run: |
+          check="$RUNNER_TEMP/preflight/Products/Applications"; mkdir -p "$check"
+          ditto -x -k "$(ls "$RUNNER_TEMP"/export/*.ipa)" "$RUNNER_TEMP/ipa"
+          cp -R "$RUNNER_TEMP"/ipa/Payload/*.app "$check/"
+          BETA_ARCHIVE_PATH="$RUNNER_TEMP/preflight" node scripts/beta-release-preflight.mjs
+      - name: Upload to TestFlight
+        if: inputs.upload
+        run: |
+          mkdir -p ~/.appstoreconnect/private_keys
+          cp "$ASC_KEY_PATH" ~/.appstoreconnect/private_keys/
+          xcrun altool --upload-app --type ios --file "$(ls "$RUNNER_TEMP"/export/*.ipa)" \
+            --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID"
+          echo "Uploaded build $BUILD_NUMBER. It appears in App Store Connect > TestFlight after Apple finishes processing (usually 5 to 30 minutes)."
+      - name: Remove the API key
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/asc" ~/.appstoreconnect/private_keys
