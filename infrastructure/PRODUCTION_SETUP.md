@@ -42,6 +42,32 @@ bucket, key, sender domain, Paystack key or admin account.
 8. Record each launch gate's evidence (see ACL-005) before setting
    `LAUNCH_ENABLED=true`.
 
+## Pre-launch owner test (TestFlight on production)
+
+To test TestFlight builds against production before the public launch, use
+`LAUNCH_PHASE=OWNER_TEST`. It exists because the `IPHONE` and `DISTRIBUTION`
+gates describe this very test, so they cannot be PASS beforehand.
+
+1. Record PASS evidence for the gates that still apply: `INFRASTRUCTURE`,
+   `HOSTED_API`, `HOSTED_DB`, `EMAIL`, `WORKERS`, `BACKUP`, `ALERTS`, `AUDIT`,
+   `STAFF_MFA`, `SECURITY_REVIEW`, `B2`, `NATIVE_CONNECTOR` (and `SECURE_DOWNLOAD`
+   to test restore). Use `scripts/beta-acceptance.mjs` from a local machine.
+2. On the Railway API and worker set `LAUNCH_PHASE=OWNER_TEST`,
+   `LAUNCH_ADMISSION=INVITE`, `LAUNCH_MAX_ACCOUNTS=2` (at most 5),
+   `BILLING_ENABLED=false`, a `LAUNCH_NOTICE_VERSION`, then
+   `LAUNCH_ENABLED=true`. On Vercel set the same `LAUNCH_ENABLED` and
+   `LAUNCH_NOTICE_VERSION` so the sign-up page shows. The API refuses to start
+   if any of these are wrong.
+3. Invite each tester's email from the staff admin (Beta > Invites), then sign
+   up on the website with that email and verify it.
+4. Install the TestFlight build and sign in. Backups work once the `uploads`
+   and `multipart` switches are open; restore also needs `RESTORE_ENABLED=true`.
+5. When the iPhone and distribution checks pass, record `IPHONE` and
+   `DISTRIBUTION`. For the public launch, record the remaining gates and set
+   `LAUNCH_PHASE=PUBLIC` and `LAUNCH_ADMISSION=OPEN`.
+
+Use generated or personal test photos only; no customer data is admitted.
+
 ## Not automated yet
 
 CI builds and tests only. Deploys and migrations are manual and need explicit
