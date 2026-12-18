@@ -217,3 +217,11 @@ and media are untouched.
 - Production database backups: `.github/workflows/production-backups.yml`.
 - Not built here: enabling `durable_schedules` (an operator action), deletion
   ledger volume backups, and the hosted deletion drill.
+- Pre-launch owner test (owner decision 2026-12-18): `LAUNCH_PHASE=OWNER_TEST`
+  lets the owner test TestFlight builds on production before the device gates
+  can exist. It requires `LAUNCH_ADMISSION=INVITE`, `LAUNCH_MAX_ACCOUNTS` of 1-5
+  and billing off, and waives `IPHONE`, `DISTRIBUTION`, `APPLE_DEVICE`,
+  `PHOTOKIT_RESTORE`, `LEGAL`, `SUPPORT`, `DELETION` and `NDPA` for startup,
+  uploads and the REAL_MEDIA/RESTORE admissions only. All other gates, switches,
+  notice acceptance, verification and quotas still apply. Steps:
+  `infrastructure/PRODUCTION_SETUP.md`, "Pre-launch owner test".

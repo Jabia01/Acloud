@@ -128,6 +128,11 @@ ALLOW_ADMIN_BOOTSTRAP=false
 LAUNCH_ENVIRONMENT_ID=
 LAUNCH_RELEASE_ID=
 LAUNCH_ENABLED=false
+# PUBLIC (the real launch) or OWNER_TEST (pre-launch TestFlight test on
+# production). OWNER_TEST needs LAUNCH_ADMISSION=INVITE, LAUNCH_MAX_ACCOUNTS of
+# 1-5 and billing off, and waives the IPHONE, DISTRIBUTION, APPLE_DEVICE,
+# PHOTOKIT_RESTORE, LEGAL, SUPPORT, DELETION and NDPA gates.
+LAUNCH_PHASE=PUBLIC
 LAUNCH_ADMISSION=OPEN
 # Optional emergency cap; empty = no cap (owner decision: open sign-up).
 LAUNCH_MAX_ACCOUNTS=
