@@ -1,3 +1,4 @@
+import {senderAddress} from '../auth/mail';
 import {email} from '../auth/input';
 import {AlertSink,PendingAlertSink,type Alert} from './observability';
 import {alertSummary} from './projections';
@@ -13,8 +14,8 @@ export function alertEmailText(event:Alert,environment:string,now=new Date()){
 export class ResendAlertSink extends AlertSink{
  constructor(private readonly to:string,private readonly e:NodeJS.ProcessEnv=process.env,private readonly transport:typeof fetch=fetch){super();}
  async send(event:Alert){
-  const key=this.e.RESEND_API_KEY,from=this.e.SMTP_FROM,environment=this.e.APP_ENV??this.e.NODE_ENV??'development';
-  if(!key||!/^re_[A-Za-z0-9_-]+$/.test(key)||!from||/[\r\n]/.test(from))throw new Error('Alert email unavailable');
+  const key=this.e.RESEND_API_KEY,from=senderAddress(this.e.SMTP_FROM),environment=this.e.APP_ENV??this.e.NODE_ENV??'development';
+  if(!key||!/^re_[A-Za-z0-9_-]+$/.test(key)||!from)throw new Error('Alert email unavailable');
   if(!/^[A-Z][A-Z0-9_]{0,63}$/.test(event.code)||!['WARNING','CRITICAL'].includes(event.severity))throw new Error('Invalid alert');
   try{
    const response=await this.transport('https://api.resend.com/emails',{method:'POST',redirect:'error',signal:AbortSignal.timeout(7000),headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:JSON.stringify({from:'Acloud Alerts <'+from+'>',to:[this.to],subject:`[Acloud ${environment}] ${event.severity}: ${event.code}`,text:alertEmailText(event,environment)})});
