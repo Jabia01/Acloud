@@ -3,6 +3,9 @@ import type {PoolClient} from 'pg';
 import * as nodemailer from 'nodemailer';
 
 export interface AccountMail { to: string; kind: 'verify' | 'reset' | 'security' | 'billing' | 'deletion' | 'invite'; token: string; lifecycleEvent?: 'REQUESTED' | 'CANCELLED' | 'PARTIAL' | 'COMPLETED' }
+// SMTP_FROM may be a bare address or "Name <address>"; the app adds its own display
+// name, so only the address is used. Returns undefined for anything else.
+export function senderAddress(value:string|undefined):string|undefined{if(!value||/[\r\n]/.test(value))return undefined;const m=/^[^<>]*<([^<>\s]+)>\s*$/.exec(value.trim()),address=m?m[1]!:value.trim();return /^[^\s@<>",]+@[^\s@<>",]+\.[^\s@<>",]+$/.test(address)?address:undefined;}
 export abstract class AccountMailer { abstract send(message: AccountMail): Promise<void>; enqueueInTransaction?(message:AccountMail,client:PoolClient,userId:string):Promise<void>; }
 
 @Injectable()
@@ -36,11 +39,11 @@ export function betaEmailLink(message:AccountMail,originValue:string){const orig
 @Injectable() export class SMTPAccountMailer extends AccountMailer{
  async send(message:AccountMail){
   if(process.env.EMAIL_PROVIDER!=='smtp'||process.env.SMTP_TLS!=='true'||!process.env.SMTP_HOST||!process.env.SMTP_USER||!process.env.SMTP_PASSWORD||!process.env.SMTP_FROM)throw new Error('Email unavailable');
-  const port=Number(process.env.SMTP_PORT??465);if(![465,587].includes(port)||/[\r\n]/.test(process.env.SMTP_FROM))throw new Error('Unsafe email configuration');
+  const port=Number(process.env.SMTP_PORT??465);if(![465,587].includes(port)||!senderAddress(process.env.SMTP_FROM))throw new Error('Unsafe email configuration');
   const origin=new URL(process.env.WEB_ORIGIN??'');if(origin.protocol!=='https:'||origin.username||origin.password)throw new Error('Unsafe email origin');
   const text=accountText(message,origin.href);
   const transport=nodemailer.createTransport({host:process.env.SMTP_HOST,port,secure:port===465,requireTLS:true,tls:{rejectUnauthorized:true},auth:{user:process.env.SMTP_USER,pass:process.env.SMTP_PASSWORD},logger:false,debug:false,connectionTimeout:5000,socketTimeout:10000});
-  try{await transport.sendMail({from:{name:'Account Service',address:process.env.SMTP_FROM},to:message.to,subject:'Account '+message.kind,text});}finally{transport.close();}
+  try{await transport.sendMail({from:{name:'Account Service',address:senderAddress(process.env.SMTP_FROM)!},to:message.to,subject:'Account '+message.kind,text});}finally{transport.close();}
  }
 }
 
@@ -53,8 +56,8 @@ function accountText(message:AccountMail,originValue:string){
 
 @Injectable() export class ResendAccountMailer extends AccountMailer{
  async send(message:AccountMail){
-  const key=process.env.RESEND_API_KEY,from=process.env.SMTP_FROM;
-  if(process.env.EMAIL_PROVIDER!=='resend'||!key||!/^re_[A-Za-z0-9_-]+$/.test(key)||!from||/[\r\n]/.test(from))throw new Error('Email unavailable');
+  const key=process.env.RESEND_API_KEY,from=senderAddress(process.env.SMTP_FROM);
+  if(process.env.EMAIL_PROVIDER!=='resend'||!key||!/^re_[A-Za-z0-9_-]+$/.test(key)||!from)throw new Error('Email unavailable');
   const text=accountText(message,process.env.WEB_ORIGIN??'');
   try{
    const response=await fetch('https://api.resend.com/emails',{method:'POST',redirect:'error',signal:AbortSignal.timeout(7000),headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:JSON.stringify({from:'Account Service <'+from+'>',to:[message.to],subject:'Account '+message.kind,text})});

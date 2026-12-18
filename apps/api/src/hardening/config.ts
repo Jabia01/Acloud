@@ -1,3 +1,4 @@
+import {senderAddress} from '../auth/mail';
 import {launchConfiguration} from '../launch/config';
 import {ownerPaymentTestConfiguration} from '../../../../infrastructure/railway/owner-payment-test.cjs';
 import {ownerReadOnlyConfiguration} from '../admin/owner-read-only';
@@ -28,7 +29,7 @@ export function validateConfiguration(e:NodeJS.ProcessEnv=process.env){
   if(e.CORS_ORIGINS!==web||e.TRUST_PROXY===undefined||e.SENSITIVE_LOGGING==='true')throw new Error('Unsafe transport configuration');
   try{trustProxySetting(e);clientIpSecret(e);}catch{throw new Error('Unsafe transport configuration');}
   if(!e.STAFF_RP_ID||new URL(staff).hostname!==e.STAFF_RP_ID)throw new Error('Invalid staff RP ID');
-  if(!e.SMTP_FROM||/[\r\n]/.test(e.SMTP_FROM))throw new Error('Production email sender required');
+  if(!senderAddress(e.SMTP_FROM))throw new Error('Production email sender required');
   if(e.EMAIL_PROVIDER==='resend'){const key=required(e,'RESEND_API_KEY');if(!/^re_[A-Za-z0-9_-]+$/.test(key))throw new Error('Resend sending key required');}
   else if(e.EMAIL_PROVIDER==='smtp'){if(e.SMTP_TLS!=='true'||!e.SMTP_HOST)throw new Error('Production email required');required(e,'SMTP_PASSWORD');if(!e.SMTP_USER||/[\r\n]/.test(e.SMTP_USER))throw new Error('SMTP identity required');}
   else throw new Error('Production email required');
