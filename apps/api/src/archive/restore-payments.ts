@@ -31,7 +31,7 @@ export const RESTORE_REFERENCE=/^restore-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[8
    return{id,reference,email:u.email as string,amount:String(r.amount_minor),currency:r.currency as string};
   });
   if('url' in intent)return{checkoutUrl:intent.url};
-  let url:string;try{url=await this.provider.initializeCheckout(intent.email,intent.reference,{amount_minor:intent.amount,currency:intent.currency,provider_plan_code:'',billing_interval:'ONE_OFF',environment:cfg.environment},'/billing/success');}catch{await this.db.query("UPDATE restore_payments SET status='ABANDONED',updated_at=now() WHERE id=$1 AND status='PENDING'",[intent.id]);throw new ServiceUnavailableException('Checkout unavailable');}
+  let url:string;try{url=await this.provider.initializeCheckout(intent.email,intent.reference,{amount_minor:intent.amount,currency:intent.currency,provider_plan_code:'',billing_interval:'ONE_OFF',environment:cfg.environment},'/restores');}catch{await this.db.query("UPDATE restore_payments SET status='ABANDONED',updated_at=now() WHERE id=$1 AND status='PENDING'",[intent.id]);throw new ServiceUnavailableException('Checkout unavailable');}
   if(!safeCheckoutUrl(url))throw new ServiceUnavailableException('Checkout unavailable');
   await this.db.query("UPDATE restore_payments SET authorization_url=$2,updated_at=now() WHERE id=$1 AND status='PENDING'",[intent.id,url]);
   return{checkoutUrl:url};
