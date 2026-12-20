@@ -1,5 +1,5 @@
 import { sealMail } from '../hardening/email';
-import { Inject, Injectable, UnauthorizedException, ForbiddenException, ConflictException, BadRequestException, NotFoundException } from '@nestjs/common';
+import { Optional, Inject, Injectable, UnauthorizedException, ForbiddenException, ConflictException, BadRequestException, NotFoundException } from '@nestjs/common';
 import { randomUUID, randomBytes } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { DatabaseService } from '../database.service';
@@ -12,6 +12,7 @@ import { LifecycleLedger, canonicalTombstone, type Tombstone, type ArchivedObjec
 import { body, lifecyclePolicy, sha, identityHMAC } from './policy';
 import { AdminService, type AdminPrincipal } from '../admin/service';
 import { uuid } from '../auth/input';
+import { ArchiveService } from '../archive/service';
 @Injectable()
 export class LifecycleService {
     constructor(
@@ -28,7 +29,12 @@ export class LifecycleService {
     @Inject(LifecycleLedger)
     private ledger: LifecycleLedger,
     @Inject(AdminService)
-    private admin: AdminService) { }
+    private admin: AdminService,
+    @Optional() @Inject(ArchiveService)
+    private archive?: ArchiveService) { }
+    // ACL-007: archive copies are customer data too. Deletion never completes while any remain.
+    private async archiveRemaining(user: string, correlation: string) { if (this.archive)
+        return (await this.archive.purgeUser(user, correlation)).remaining; return Number((await this.db.query("SELECT count(*)::int n FROM archive_copies WHERE user_id=$1 AND state<>'DELETED'", [user])).rows[0]!.n); }
     private async event(c: PoolClient, user: string, request: string | null, event: string, item: string | null = null, attempt: number | null = null, actor: string | null = null) { await c.query('INSERT INTO deletion_events(id,user_id,request_id,event,item_id,attempt,actor_id) VALUES($1,$2,$3,$4,$5,$6,$7)', [randomUUID(), user, request, event, item, attempt, actor]); await c.query("INSERT INTO security_audit(id,actor_type,actor_id,action,target_type,target_id,correlation_id,outcome) VALUES($1,$2,$3,$4,'lifecycle',$5,$1,'RECORDED')", [randomUUID(), actor ? 'STAFF' : 'ACCOUNT', actor ?? user, event, request ?? user]); }
     private async notify(c: PoolClient, user: string, request: string, event: 'REQUESTED' | 'CANCELLED' | 'PARTIAL' | 'COMPLETED') { if ((await c.query('SELECT email_id FROM lifecycle_notifications WHERE request_id=$1 AND event=$2', [request, event])).rowCount)
         return; const u = (await c.query('SELECT email FROM users WHERE id=$1', [user])).rows[0]; if (!u || u.email.endsWith('@deleted.invalid'))
@@ -214,6 +220,8 @@ export class LifecycleService {
         }
         if (page.length === lifecyclePolicy().batch)
             return;
+        if (await this.archiveRemaining(user, id))
+            return;
         const t = await this.db.transaction(async (c) => { await this.execution(c, user, id, job); const u = await this.lock(c, user); const m = (await c.query('UPDATE account_deletion_manifest SET completed_at=COALESCE(completed_at,now()) WHERE request_id=$1 RETURNING *', [id])).rows[0]; return { userId: user, deletionId: id, completedAt: new Date(m.completed_at).toISOString(), manifestDigest: m.digest, lifecycleVersion: 2 as const, identityHmac: process.env.LIFECYCLE_IDENTITY_HMAC_KEY ? identityHMAC(u.email_normalized, process.env.LIFECYCLE_IDENTITY_HMAC_KEY) : null, identityExpiresAt: null }; });
         const archive = await this.ledger.publish(t);
         await this.db.transaction(async (c) => { const r = await this.execution(c, user, id, job); if (!r.billing_cancelled)
@@ -253,6 +261,8 @@ export class LifecycleService {
     async replayDelete(user: string, deletionId: string, job?: DurableJob) {
         if (!lifecyclePolicy().execution)
             return;
+        if (!(await this.db.query('SELECT id FROM data_holds WHERE user_id=$1 AND released_at IS NULL LIMIT 1', [user])).rowCount && await this.archiveRemaining(user, deletionId))
+            return { pending: true };
         for (let n = 0; n < lifecyclePolicy().batch; n++) {
             const item = await this.db.transaction(async (c) => { await c.query('SELECT id FROM users WHERE id=$1 FOR UPDATE', [user]); if (await this.held(c, user))
                 return null; const r = (await c.query("SELECT i.* FROM lifecycle_redelete_items i WHERE i.user_id=$1 AND i.deletion_id=$2 AND i.state='PENDING' AND EXISTS(SELECT 1 FROM lifecycle_replays r JOIN account_deletion_tombstones t ON t.user_id=r.user_id AND t.archive_digest=r.tombstone_digest WHERE r.user_id=i.user_id AND t.deletion_id=i.deletion_id AND r.inventory_verified) ORDER BY i.id LIMIT 1 FOR UPDATE", [user, deletionId])).rows[0]; if (!r)
