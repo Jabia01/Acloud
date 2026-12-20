@@ -6,6 +6,7 @@ import {ObjectStorageProvider} from '../uploads/storage';
 import {DurableJobs,type DurableJob} from '../hardening/jobs';
 import {ObservabilityService} from '../hardening/observability';
 import {ArchiveStore} from './store';
+import {DurableEmailQueue} from '../hardening/email';
 type Q={query(sql:string,values?:unknown[]):Promise<{rows:any[];rowCount:number|null}>};
 export const TIER_MAX_ATTEMPTS=12;
 export const COLD_STORAGE_NOTICE='cold-storage-2026-12';
@@ -14,31 +15,49 @@ export function hotRemovalDays(env:NodeJS.ProcessEnv=process.env){const raw=env.
 export function archivePlansEnabled(env:NodeJS.ProcessEnv=process.env){return env.ARCHIVE_PLANS_ENABLED==='true';}
 const PLAN=`(SELECT p.storage_tier FROM entitlements e JOIN billing_plans p ON p.id=e.plan_id JOIN subscriptions s ON s.user_id=e.user_id AND s.plan_id=e.plan_id WHERE e.user_id=a.user_id AND e.source='SUBSCRIPTION' AND s.status='ACTIVE')`;
 const ACTIVE_ACCOUNT=`EXISTS(SELECT 1 FROM users u WHERE u.id=a.user_id AND u.status='ACTIVE' AND u.privacy_state='ACTIVE') AND NOT EXISTS(SELECT 1 FROM deletion_requests r WHERE r.user_id=a.user_id AND r.state IN('COOLDOWN','IN_PROGRESS','FAILED_REVIEW','DELETED')) AND NOT EXISTS(SELECT 1 FROM account_deletion_tombstones t WHERE t.user_id=a.user_id) AND NOT EXISTS(SELECT 1 FROM data_holds h WHERE h.user_id=a.user_id AND h.released_at IS NULL)`;
+export const FREE_ARCHIVE_DAYS=90,FREE_NOTICE_DAYS=14;
+// Free account: no paid or recovering subscription and no staff-granted storage.
+const FREE=`EXISTS(SELECT 1 FROM entitlements e JOIN billing_plans p ON p.id=e.plan_id WHERE e.user_id=a.user_id AND e.source='FREE' AND p.code='FREE_5') AND NOT EXISTS(SELECT 1 FROM subscriptions s WHERE s.user_id=a.user_id AND s.status IN('ACTIVE','PAST_DUE','GRACE_PERIOD','CANCEL_AT_PERIOD_END')) AND NOT EXISTS(SELECT 1 FROM manual_entitlements m WHERE m.user_id=a.user_id AND (m.expires_at IS NULL OR m.expires_at>now()))`;
+const FREE_OPEN=`EXISTS(SELECT 1 FROM beta_switches b WHERE b.name='archive_free_tiering' AND b.blocked=false)`;
 // A hot original may be removed only when every one of these holds (ACL-007, AGENTS.md):
 // archive plan paid and active, consent recorded, verified archive copy of the exact
 // protected bytes for at least the waiting period, account active with no deletion or hold.
 const REMOVABLE=(days:number)=>`a.status='PROTECTED' AND a.privacy_deleted_at IS NULL AND a.storage_tier='HOT' AND a.original_removed_at IS NULL AND a.storage_version_id IS NOT NULL AND a.storage_version_id<>'null'
  AND x.state='VERIFIED' AND x.hot_removed_at IS NULL AND x.verified_at<=now()-interval '${days} days' AND x.size_bytes=a.verified_size_bytes AND x.sha256=a.expected_checksum AND x.source_version_id=a.storage_version_id
- AND ${PLAN}='ARCHIVE' AND EXISTS(SELECT 1 FROM archive_tier_consents k WHERE k.user_id=a.user_id) AND ${ACTIVE_ACCOUNT}`;
+ AND ${ACTIVE_ACCOUNT} AND (
+  (${PLAN}='ARCHIVE' AND EXISTS(SELECT 1 FROM archive_tier_consents k WHERE k.user_id=a.user_id))
+  -- Step 3b: free files older than 90 days, only after the notice's 14 days have passed.
+  OR (${FREE_OPEN} AND ${FREE} AND a.protected_at<=now()-interval '${FREE_ARCHIVE_DAYS} days' AND EXISTS(SELECT 1 FROM free_archive_notices n WHERE n.user_id=a.user_id AND n.moves_from<=now())))`;
 // Back on a paid Regular plan: originals come back to B2 at Acloud's cost, newest first.
 const REHYDRATABLE=`a.status='PROTECTED' AND a.privacy_deleted_at IS NULL AND a.original_purged_at IS NOT NULL AND a.storage_tier IN('ARCHIVED','RESTORING') AND x.state='VERIFIED' AND ${PLAN}='REGULAR' AND ${ACTIVE_ACCOUNT}`;
 // ACL-007 step 3: hot-copy removal for archive plans and rehydration for Regular plans.
 @Injectable() export class ArchiveTieringService{
  private readonly logger=new Logger(ArchiveTieringService.name);
- constructor(@Inject(DatabaseService)private db:DatabaseService,@Inject(ObjectStorageProvider)private storage:ObjectStorageProvider,@Inject(ArchiveStore)private archive:ArchiveStore,@Inject(DurableJobs)private jobs:DurableJobs,@Optional()@Inject(ObservabilityService)private obs?:ObservabilityService){}
+ constructor(@Inject(DatabaseService)private db:DatabaseService,@Inject(ObjectStorageProvider)private storage:ObjectStorageProvider,@Inject(ArchiveStore)private archive:ArchiveStore,@Inject(DurableJobs)private jobs:DurableJobs,@Optional()@Inject(ObservabilityService)private obs?:ObservabilityService,@Optional()@Inject(DurableEmailQueue)private mail?:DurableEmailQueue){}
  // Strict switch: the row must exist and be open, in every environment.
  async open(c?:Q){const q:Q=c??this.db;const r=(await q.query("SELECT blocked FROM beta_switches WHERE name='archive_tiering'")).rows[0];return!!r&&r.blocked===false&&!!this.archive.identity();}
  private async audit(c:Q,action:string,assetId:string,correlation:string,outcome:string){await c.query("INSERT INTO security_audit(id,actor_type,action,target_type,target_id,correlation_id,outcome) VALUES($1,'WORKER',$2,'asset',$3,$4,$5)",[randomUUID(),action,assetId,correlation,outcome]);}
- async sweep(limit=200){if(!await this.open())return{removals:0,purges:0,rehydrations:0};const days=hotRemovalDays(),n=Math.min(Math.max(limit,1),1000),slot=Math.floor(Date.now()/3600000);
+ async sweep(limit=200){if(!await this.open())return{removals:0,purges:0,rehydrations:0,notices:0};const days=hotRemovalDays(),n=Math.min(Math.max(limit,1),1000),slot=Math.floor(Date.now()/3600000);
   // Left a Regular plan mid-way: the file simply stays in the archive.
   await this.db.query(`UPDATE assets a SET storage_tier='ARCHIVED',tier_attempts=0,updated_at=now() WHERE a.storage_tier='RESTORING' AND a.hot_version_id IS NULL AND ${PLAN} IS DISTINCT FROM 'REGULAR'`);
+  const notices=await this.notifyFree(n);
   const removals=(await this.db.query(`SELECT a.id,a.user_id FROM assets a JOIN archive_copies x ON x.asset_id=a.id AND x.user_id=a.user_id WHERE ${REMOVABLE(days)} ORDER BY x.verified_at,a.id LIMIT $1`,[n])).rows;
   for(const r of removals)await this.jobs.enqueue('ARCHIVE_HOT_REMOVAL',r.id+':'+slot,{userId:r.user_id,assetId:r.id});
   const purges=(await this.db.query("SELECT a.id,a.user_id FROM assets a WHERE a.original_removed_at IS NOT NULL AND a.original_purged_at IS NULL AND a.tier_attempts<$2 ORDER BY a.original_removed_at LIMIT $1",[n,TIER_MAX_ATTEMPTS])).rows;
   for(const r of purges)await this.jobs.enqueue('ARCHIVE_HOT_REMOVAL',r.id+':'+slot,{userId:r.user_id,assetId:r.id});
   const back=(await this.db.query(`SELECT a.id,a.user_id FROM assets a JOIN archive_copies x ON x.asset_id=a.id AND x.user_id=a.user_id WHERE ${REHYDRATABLE} AND a.tier_attempts<$2 ORDER BY a.protected_at DESC,a.id LIMIT $1`,[n,TIER_MAX_ATTEMPTS])).rows;
   for(const r of back)await this.jobs.enqueue('ARCHIVE_REHYDRATE',r.id+':'+slot,{userId:r.user_id,assetId:r.id});
-  return{removals:removals.length,purges:purges.length,rehydrations:back.length};}
+  return{removals:removals.length,purges:purges.length,rehydrations:back.length,notices};}
+ // Step 3b: tells a free account 14 days ahead that files older than 90 days will move
+ // to cold storage. Sent once, through the durable email queue.
+ async notifyFree(limit=200){if(!(await this.db.query(`SELECT 1 FROM beta_switches b WHERE b.name='archive_free_tiering' AND b.blocked=false`)).rowCount)return 0;
+  const users=(await this.db.query(`SELECT DISTINCT a.user_id FROM assets a JOIN archive_copies x ON x.asset_id=a.id AND x.user_id=a.user_id WHERE a.status='PROTECTED' AND a.privacy_deleted_at IS NULL AND a.storage_tier='HOT' AND x.state='VERIFIED' AND a.protected_at<=now()-interval '${FREE_ARCHIVE_DAYS-FREE_NOTICE_DAYS} days' AND ${FREE} AND ${ACTIVE_ACCOUNT} AND NOT EXISTS(SELECT 1 FROM free_archive_notices n WHERE n.user_id=a.user_id) LIMIT $1`,[limit])).rows;
+  let sent=0;for(const{user_id}of users){await this.db.transaction(async c=>{const u=(await c.query("SELECT email FROM users WHERE id=$1 AND status='ACTIVE' AND privacy_state='ACTIVE' FOR UPDATE",[user_id])).rows[0];if(!u||(await c.query('SELECT 1 FROM free_archive_notices WHERE user_id=$1',[user_id])).rowCount)return;
+   const moves=new Date(Date.now()+(FREE_NOTICE_DAYS+1)*86400000),date=moves.toISOString().slice(0,10);   if(!this.mail?.enqueueInTransaction)throw new Error('Email queue unavailable');await this.mail.enqueueInTransaction({to:u.email,kind:'storage',token:date},c,user_id);
+   const email=(await c.query("SELECT id FROM durable_email WHERE user_id=$1 AND kind='storage' AND created_at=now() LIMIT 1",[user_id])).rows[0];
+   await c.query("INSERT INTO free_archive_notices(user_id,email_id,moves_from) VALUES($1,$2,$3::date)",[user_id,email?.id??null,date]);
+   await c.query("INSERT INTO security_audit(id,actor_type,action,target_type,target_id,correlation_id,outcome) VALUES($1,'WORKER','FREE_ARCHIVE_NOTICE','user',$2,$3,'SENT')",[randomUUID(),user_id,randomUUID()]);sent++;});}
+  return sent;}
  // Removes the B2 original of one file of an archive-plan account. The decision is
  // recorded and audited first; then the exact verified version is deleted and the
  // removal confirmed against the bucket.

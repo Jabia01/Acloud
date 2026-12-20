@@ -2,8 +2,8 @@
 
 Status: approved by the owner on 2026-12-20 with all defaults, except restores
 above the free allowance cost ₦100 per GB. Steps 1 and 2 implemented, including
-Paystack payment for paid restores and the web restore page. Step 3 implemented
-except the 90-day move for free accounts (step 3b). Step 4 not started.
+Paystack payment for paid restores and the web restore page. Step 3 implemented,
+including the 90-day move for free accounts (step 3b). Step 4 not started.
 Full spec (Claude Doc): https://claude.ai/artifact/YRatQWi7VoaRWzuB74gccr
 
 Acloud adds a second, cheaper line of plans that keep files in cold storage.
@@ -175,6 +175,19 @@ copies stay; nothing in B2 is touched.
 - Account deletion lists only B2 versions that still exist (removed originals are
   skipped, rehydrated versions are included).
 
+## Step 3b behaviour (free accounts)
+
+- Sign-up and the pricing page say that full-quality copies of files saved more than
+  90 days ago move to cold storage, with an email 14 days before the first move.
+- With `archive_free_tiering` **and** `archive_tiering` open, the tiering sweep sends
+  each free account (Free 5 GB entitlement, no paid, past-due or grace subscription,
+  no staff-granted storage) one notice email (`storage`, fixed wording, only the date)
+  once it has a file older than 76 days with a verified archive copy. The notice is
+  recorded in `free_archive_notices` with `moves_from` at least 14 days later.
+- From `moves_from`, files protected more than 90 days ago (and with a verified copy
+  at least 7 days old) go through the same audited hot-copy removal as archive plans.
+- Upgrading to a Regular plan brings them back to B2 as above.
+
 ## Turning step 3 on
 
 1. Merge, run the migrate job (migration 024) and re-apply grants.
@@ -184,13 +197,18 @@ copies stay; nothing in B2 is touched.
    staff web /admin and enable the schedule:
    `UPDATE durable_schedules SET enabled=true WHERE name='archive_tiering_sweep';`
 
-Blocking `archive_tiering` stops removal and rehydration at once; nothing already
+4. For the free-account move, open `archive_free_tiering` as well. Notices go out
+   first; the first moves happen 14 days later. Update the Terms of service wording
+   before opening it.
+
+Blocking `archive_tiering` stops removal and rehydration at once; blocking
+`archive_free_tiering` stops free-account notices and moves. Nothing already
 archived is lost.
 
 ## Not done in step 3
 
-- Step 3b: free accounts' files move to archive after 90 days, with the notice at
-  sign-up and 14 days before the first move.
+- The Terms of service page does not yet mention the free-account move (sign-up
+  and pricing do).
 - Files that were rehydrated keep their hot copy if the person later returns to an
   archive plan (safe, costs a little more).
 - Staff console view of tier counts; "Request more storage" is a support email.

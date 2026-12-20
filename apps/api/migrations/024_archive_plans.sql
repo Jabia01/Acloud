@@ -2,7 +2,8 @@
 -- Adds the Archive plan rows (inactive), the storage tier of each file, the record of
 -- each person's consent to cold storage, and the disabled tiering schedule.
 -- Removing a hot (B2) original is allowed only for accounts on an archive plan that
--- accepted the cold-storage notice, only 7 or more days after a verified archive copy,
+-- accepted the cold-storage notice (or free accounts 14+ days after the 90-day notice, behind
+-- their own switch), only 7 or more days after a verified archive copy,
 -- only while the archive_tiering switch is open, and every removal is audited.
 -- Recovery: block archive_tiering (stops removal and rehydration at once) or disable
 -- the archive_tiering_sweep schedule. Files whose hot copy was removed stay in the
@@ -47,6 +48,17 @@ CREATE TABLE archive_tier_consents(
  UNIQUE(user_id,correlation_id)
 );
 CREATE INDEX archive_tier_consents_user ON archive_tier_consents(user_id,accepted_at DESC);
+-- Step 3b: free accounts. Files older than 90 days move to the archive, but only after
+-- this notice was sent and its 14 days have passed. One notice per account.
+CREATE TABLE free_archive_notices(
+ user_id uuid PRIMARY KEY REFERENCES users(id),
+ email_id uuid REFERENCES durable_email(id),
+ notified_at timestamptz NOT NULL DEFAULT now(),
+ moves_from timestamptz NOT NULL,
+ CHECK(moves_from>=notified_at+interval '14 days')
+);
+-- archive_free_tiering: the free-account move. Starts blocked; archive_tiering must be open too.
+INSERT INTO beta_switches(name,blocked) VALUES('archive_free_tiering',true) ON CONFLICT(name) DO NOTHING;
 -- Queues hot-copy removal for archive-plan accounts and rehydration for accounts back on
 -- a Regular plan. Disabled by default; archive_tiering (added blocked in 021) also gates it.
 INSERT INTO durable_schedules(name,kind,interval_seconds) VALUES('archive_tiering_sweep','ARCHIVE_TIERING_SWEEP',900) ON CONFLICT(name) DO NOTHING;

@@ -9,7 +9,7 @@ function PlanCard({p,interval,onSelect,busy,checkoutEnabled}:{p:Plan;interval:st
  return <article>
  <h2>{p.displayName}</h2>{p.comingSoon&&<p className="plan-coming-soon">Coming soon</p>}<p>{decimalBytes(p.quotaBytes)} total quota</p>
  {archive&&<p className="plan-archive-note">Cold storage · files back within 48 hours · {archiveRestoreGb[p.code]??0} GB of free restores a month</p>}
- {p.code==='FREE_5'?<p>Free · No payment method required</p>:price?<><p className="plan-price">{money(price.amountMinor,price.currency)} / {interval==='ANNUAL'?'year':'month'}</p>{interval==='ANNUAL'&&p.displayPrices&&<p>2 months free · Billed annually</p>}{configured?.environment==='TEST'&&canCheckout&&<p>DEVELOPMENT pricing</p>}{!canCheckout&&<p>Checkout not available yet</p>}</>:<p>Pricing not configured</p>}
+ {p.code==='FREE_5'?<><p>Free · No payment method required</p><p className="plan-archive-note">Files saved more than 90 days ago move to cold storage, with an email 14 days before</p></>:price?<><p className="plan-price">{money(price.amountMinor,price.currency)} / {interval==='ANNUAL'?'year':'month'}</p>{interval==='ANNUAL'&&p.displayPrices&&<p>2 months free · Billed annually</p>}{configured?.environment==='TEST'&&canCheckout&&<p>DEVELOPMENT pricing</p>}{!canCheckout&&<p>Checkout not available yet</p>}</>:<p>Pricing not configured</p>}
  {p.code!=='FREE_5'&&onSelect&&<button disabled={busy||!canCheckout||!checkoutEnabled} onClick={()=>onSelect(p.code)}>Choose {p.displayName}</button>}
  </article>;
 }
