@@ -1,8 +1,9 @@
 # ACL-007 Archive plans
 
 Status: approved by the owner on 2026-12-20 with all defaults, except restores
-above the free allowance cost ₦100 per GB. Step 1 implemented; steps 2 to 4 not
-started.
+above the free allowance cost ₦100 per GB. Step 1 implemented. Step 2 server side
+implemented except the Paystack payment for paid restores and the web restore page.
+Steps 3 and 4 not started.
 Full spec (Claude Doc): https://claude.ai/artifact/YRatQWi7VoaRWzuB74gccr
 
 Acloud adds a second, cheaper line of plans that keep files in cold storage.
@@ -57,6 +58,35 @@ Each step is its own pull request and sits behind a server kill switch.
 - If archive settings are removed while copies exist, deletion stops and goes to
   staff review instead of leaving data behind.
 
+## Step 2 behaviour (restores)
+
+- `POST /restores/quote` with up to 1,000 item ids (`kind` `STANDARD` or
+  `LOST_PHONE`). Only PROTECTED items with a `VERIFIED` archive copy can be
+  quoted. The quote shows total bytes, free allowance used, paid bytes and the
+  price: whole GB above the allowance, rounded up, at ₦100 per GB. It is valid
+  for 30 minutes and reserves nothing.
+- `POST /restores/:id/confirm` re-prices under the account lock. A free restore
+  starts at once and counts against the monthly allowance (`restore_usage`, UTC
+  calendar month). A paid restore moves to `PAYMENT_REQUIRED`, answers HTTP 402
+  and starts nothing; the Paystack checkout that starts it after verified payment
+  is the remaining part of this step.
+- Free allowance comes from `billing_plans.restore_allowance_bytes` (0 on every
+  plan until step 3 adds archive plans).
+- Daily cap per account (`RESTORE_DAILY_CAP_BYTES`, default 200 GB). A lost-phone
+  restore ignores it and opens one 7-day window every 12 months.
+- One `ARCHIVE_RESTORE` job per item asks the provider for a Bulk restore, then
+  the `archive_restore_sweep` schedule (every 15 minutes) re-polls until the
+  file is readable. The file is copied into a private staging key in the hot
+  bucket (`restores/<8 hex>/<item id>`), hashed on the way in, then read back and
+  hashed again. Only a matching copy becomes `READY`; anything else is deleted.
+- `POST /restores/:id/items/:asset/download` returns the existing short-lived
+  download link for the staged copy only. `GET /restores` and `GET /restores/:id`
+  show progress.
+- Staged copies are deleted 7 days after the request is ready, with an audit row.
+  The archive copy is never touched by a restore.
+- Account deletion removes staged copies and cancels open requests before it can
+  complete; a restore in flight discards what it staged.
+
 ## Server controls
 
 - `ARCHIVE_COPY_ENABLED=true` and archive settings (`ARCHIVE_*` in the env
@@ -67,6 +97,9 @@ Each step is its own pull request and sits behind a server kill switch.
 - Provider: OVHcloud Cold Archive v2 by default (`ovh_cold_archive`), AWS S3
   Glacier Deep Archive as fallback (`aws_deep_archive`). Local tests use MinIO.
 - Bucket rule: abort incomplete multipart uploads after 1 day.
+- Restores: switch `archive_restores` (starts blocked), schedule
+  `archive_restore_sweep` (disabled by default), `RESTORE_PRICE_PER_GB_MINOR`
+  (10000 = ₦100) and `RESTORE_DAILY_CAP_BYTES`. Migration 022.
 
 ## Turning step 1 on
 
@@ -97,6 +130,14 @@ copies stay; nothing in B2 is touched.
   monthly; free restores 2/2/2/3/5/10 GB a month; "request more storage" option
   (Archive ₦3,499/TB, Regular ₦17,999/TB, minimum 3 TB). Price list changes land
   with step 3.
+
+## Not done in step 2
+
+- Paystack checkout for paid restores (one-off payment, webhook-verified,
+  idempotent) and the web restore page.
+- Restore-ready notification email, and refunding allowance for items that fail.
+- Lost-phone restores are still capped at 1,000 items per request.
+- A live provider restore: OVHcloud and AWS restore calls are untested here.
 
 ## Not done in step 1
 

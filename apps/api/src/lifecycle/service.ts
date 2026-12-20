@@ -13,6 +13,7 @@ import { body, lifecyclePolicy, sha, identityHMAC } from './policy';
 import { AdminService, type AdminPrincipal } from '../admin/service';
 import { uuid } from '../auth/input';
 import { ArchiveService } from '../archive/service';
+import { ArchiveRestoreService } from '../archive/restores';
 @Injectable()
 export class LifecycleService {
     constructor(
@@ -31,10 +32,12 @@ export class LifecycleService {
     @Inject(AdminService)
     private admin: AdminService,
     @Optional() @Inject(ArchiveService)
-    private archive?: ArchiveService) { }
+    private archive?: ArchiveService,
+    @Optional() @Inject(ArchiveRestoreService)
+    private restores?: ArchiveRestoreService) { }
     // ACL-007: archive copies are customer data too. Deletion never completes while any remain.
-    private async archiveRemaining(user: string, correlation: string) { if (this.archive)
-        return (await this.archive.purgeUser(user, correlation)).remaining; return Number((await this.db.query("SELECT count(*)::int n FROM archive_copies WHERE user_id=$1 AND state<>'DELETED'", [user])).rows[0]!.n); }
+    // Staged restore copies (ACL-007 step 2) live in the hot bucket under their own keys and are removed here too.
+    private async archiveRemaining(user: string, correlation: string) { const staged = this.restores ? await this.restores.purgeUser(user) : Number((await this.db.query("SELECT count(*)::int n FROM restore_request_items WHERE user_id=$1 AND state<>'CLEANED'", [user])).rows[0]!.n); const copies = this.archive ? (await this.archive.purgeUser(user, correlation)).remaining : Number((await this.db.query("SELECT count(*)::int n FROM archive_copies WHERE user_id=$1 AND state<>'DELETED'", [user])).rows[0]!.n); return staged + copies; }
     private async event(c: PoolClient, user: string, request: string | null, event: string, item: string | null = null, attempt: number | null = null, actor: string | null = null) { await c.query('INSERT INTO deletion_events(id,user_id,request_id,event,item_id,attempt,actor_id) VALUES($1,$2,$3,$4,$5,$6,$7)', [randomUUID(), user, request, event, item, attempt, actor]); await c.query("INSERT INTO security_audit(id,actor_type,actor_id,action,target_type,target_id,correlation_id,outcome) VALUES($1,$2,$3,$4,'lifecycle',$5,$1,'RECORDED')", [randomUUID(), actor ? 'STAFF' : 'ACCOUNT', actor ?? user, event, request ?? user]); }
     private async notify(c: PoolClient, user: string, request: string, event: 'REQUESTED' | 'CANCELLED' | 'PARTIAL' | 'COMPLETED') { if ((await c.query('SELECT email_id FROM lifecycle_notifications WHERE request_id=$1 AND event=$2', [request, event])).rowCount)
         return; const u = (await c.query('SELECT email FROM users WHERE id=$1', [user])).rows[0]; if (!u || u.email.endsWith('@deleted.invalid'))

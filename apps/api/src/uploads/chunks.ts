@@ -1,0 +1,2 @@
+// Collects a byte stream into fixed-size parts so each part can carry its own checksum.
+export async function* fixedParts(source:AsyncIterable<Uint8Array>,size:number){let held:Buffer[]=[],n=0;for await(const chunk of source){let c=Buffer.from(chunk.buffer,chunk.byteOffset,chunk.byteLength);while(c.length){const take=Math.min(size-n,c.length);held.push(c.subarray(0,take));n+=take;c=c.subarray(take);if(n===size){yield Buffer.concat(held);held=[];n=0;}}}if(n)yield Buffer.concat(held);}
