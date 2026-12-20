@@ -9,6 +9,7 @@ export interface DownloadAuthorization { method: 'GET'; url: string; expiresAt: 
 export interface ObjectMetadata { sizeBytes: number; versionId: string }
 export type VerificationCode = 'OBJECT_MISSING' | 'SIZE_MISMATCH' | 'CHECKSUM_MISMATCH' | 'STORAGE_UNAVAILABLE' | 'IMMUTABILITY_UNAVAILABLE';
 export type VerificationResult = { ok: true; sizeBytes: number; checksum: string; versionId: string } | { ok: false; code: VerificationCode; sizeBytes?: number; checksum?: string };
+export interface ObjectRead { sizeBytes: number; versionId: string; body: AsyncIterable<Uint8Array> }
 export interface StoredPart { partNumber: number; sizeBytes: number; etag: string; checksum?: string }
 export abstract class ObjectStorageProvider {
   identity(){return {provider:'minio',binding:null as string|null,environment:'test'};}
@@ -27,6 +28,9 @@ export abstract class ObjectStorageProvider {
   // No public deletion route. Callers must supply separately audited explicit authorization.
   async versionsForDeletion(_key:string):Promise<string[]>{throw new Error('Version inventory unavailable');}
   abstract deleteObject(key: string, versionId: string): Promise<void>;
+  // Server-side read of one pinned version, for the archive copy job (ACL-007).
+  // Callers must hash what they read; the stream is never trusted on its own.
+  async readObject(_key:string,_versionId:string):Promise<ObjectRead>{throw new Error('Unsupported storage provider');}
 }
 function endpoint(value: string): string {
   const url = new URL(value);
@@ -155,6 +159,18 @@ export class S3ObjectStorageProvider extends ObjectStorageProvider {
     } catch (error: any) {
       return {ok:false,code:error?.$metadata?.httpStatusCode === 404 ? 'OBJECT_MISSING' : 'STORAGE_UNAVAILABLE'};
     } finally { this.logger.debug({code:'STORAGE_VERIFICATION_DURATION',durationMs:Math.round(performance.now()-started)});this.releaseClient(client); }
+  }
+  async readObject(key:string,versionId:string):Promise<ObjectRead>{
+    if(!versionId||versionId==='null')throw new Error('Pinned version required');
+    const client=this.client();let handed=false;
+    try{
+      await this.ensurePrivate(client);
+      const object=await this.send(client,new GetObjectCommand({Bucket:this.bucket,Key:key,VersionId:versionId}),{abortSignal:AbortSignal.timeout(6*60*60*1000)});
+      if(object.VersionId!==versionId||!object.Body||typeof object.ContentLength!=='number')throw new Error('Pinned version unavailable');
+      const release=()=>this.releaseClient(client),source=object.Body as AsyncIterable<Uint8Array>;
+      async function* body(){try{for await(const chunk of source)yield chunk;}finally{release();}}
+      handed=true;return{sizeBytes:object.ContentLength,versionId,body:body()};
+    }finally{if(!handed)this.releaseClient(client);}
   }
   async createDownloadAuthorization(key: string, versionId: string, ttlSeconds: number,filename?:string): Promise<DownloadAuthorization> {
     if(!versionId||versionId==='null'||!Number.isInteger(ttlSeconds)||ttlSeconds<1||ttlSeconds>60)throw new Error('Invalid download authorization');

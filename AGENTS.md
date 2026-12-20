@@ -2,6 +2,7 @@
 
 Scope: the entire repository. ACL-004 verified upload foundation is authorized by its specification; do not start ACL-005 without a specification.
 ACL-006 automatic backup is authorized by docs/specs/ACL-006_AUTOMATIC_BACKUP.md; build it in the steps that file lists.
+ACL-007 archive plans are authorized by docs/specs/ACL-007_ARCHIVE_PLANS.md; build them in the steps that file lists. Removing a hot copy is allowed only where that file says, only after a verified archive copy, and every removal is audited.
 Use neutral internal domain names. Keep Acloud branding in configuration and display copy.
 
 1. Customer data protection and prevention of data loss take priority over feature velocity.

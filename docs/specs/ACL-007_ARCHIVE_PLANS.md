@@ -1,0 +1,106 @@
+# ACL-007 Archive plans
+
+Status: approved by the owner on 2026-12-20 with all defaults, except restores
+above the free allowance cost ₦100 per GB. Step 1 implemented; steps 2 to 4 not
+started.
+Full spec (Claude Doc): https://claude.ai/artifact/YRatQWi7VoaRWzuB74gccr
+
+Acloud adds a second, cheaper line of plans that keep files in cold storage.
+Files are safe but slow to bring back (hours, not seconds). Every existing
+data-safety rule in AGENTS.md still applies; AGENTS.md carries the one narrow
+exception this feature needs (removing a hot copy after a verified archive copy).
+
+## Rollout
+
+Each step is its own pull request and sits behind a server kill switch.
+
+1. **Archive copy (this step).** Every protected file gets a verified copy in a
+   separate private cold-archive bucket. Nothing is removed from B2. Account
+   deletion removes the archive copies too.
+2. **Restores.** Request a file back from the archive, with the free monthly
+   allowance and ₦100 per GB above it. Switch: `archive_restores`.
+3. **Archive plans.** Plan rows and prices, checkout on the web, the 90-day move
+   for free accounts, and removal of the B2 copy for archive-plan accounts only.
+   Switch: `archive_tiering`.
+4. **iOS.** Badges and copy that show which files are in cold storage and how
+   long a restore takes. No prices or checkout links in the app.
+
+## Step 1 behaviour
+
+- A sweep (durable schedule `archive_sweep`, every 5 minutes, disabled by
+  default) finds PROTECTED files with no archive copy and queues one
+  `ARCHIVE_COPY` job per file, up to 200 per pass.
+- Only files of ACTIVE accounts with no deletion request in progress are copied.
+- The job reads the exact verified B2 version on the server, hashes every byte it
+  sends, and finishes the archive object only when the size and SHA-256 match the
+  protected original. Each 64 MiB part carries its own checksum. The archive must
+  then report the same size.
+- Only then is the copy marked `VERIFIED`, inside a transaction that re-checks
+  the account and the file. If anything changed (for example a deletion started),
+  the copy is removed again and marked `DELETED`.
+- A mismatch is never `VERIFIED`; the object is removed and a critical
+  `ARCHIVE_INTEGRITY_ISSUE` alert is raised. After 8 failed attempts the copy is
+  marked `FAILED` and an `ARCHIVE_COPY_FAILED` alert is raised.
+- Archive keys are neutral (`archive/<8 hex>/<asset id>`): no user id, filename or
+  path. Logs carry only codes.
+- One archive copy per file (archive plans keep a single archive copy).
+- Every copy, discard and deletion writes a `security_audit` row.
+
+## Account deletion
+
+- Account deletion removes every archive copy before it can complete. Deletion
+  does not finish while any copy remains.
+- A copy that is still running is marked `DELETED` at once; its job then discards
+  what it wrote, and the sweep deletes the key a second time after the job's lease
+  ends.
+- Replaying a deletion after a database restore removes archive copies first.
+- If archive settings are removed while copies exist, deletion stops and goes to
+  staff review instead of leaving data behind.
+
+## Server controls
+
+- `ARCHIVE_COPY_ENABLED=true` and archive settings (`ARCHIVE_*` in the env
+  templates). Separate bucket and key from B2; the bucket must be private.
+- Kill switch `archive_copy` in `beta_switches` (starts blocked). Migration 021
+  also adds `archive_tiering` and `archive_restores`, both blocked, for later steps.
+- Schedule `archive_sweep` (disabled by default).
+- Provider: OVHcloud Cold Archive v2 by default (`ovh_cold_archive`), AWS S3
+  Glacier Deep Archive as fallback (`aws_deep_archive`). Local tests use MinIO.
+- Bucket rule: abort incomplete multipart uploads after 1 day.
+
+## Turning step 1 on
+
+1. Merge, then run the migrate job (migration 021) and re-apply grants.
+2. Create the archive bucket and a key limited to it; add the `ARCHIVE_*`
+   variables to the worker (and API) and set `ARCHIVE_COPY_ENABLED=true`.
+3. In staff web /admin, open the `archive_copy` switch.
+4. Enable the schedule:
+   `UPDATE durable_schedules SET enabled=true WHERE name='archive_sweep';`
+5. Watch `archive_copies` counts by state and the alert feed.
+
+Stop at any time by blocking `archive_copy` or disabling the schedule. Existing
+copies stay; nothing in B2 is touched.
+
+## Owner decisions (2026-12-20)
+
+- Free files move to archive after 90 days; disclosed at sign-up and again 14
+  days before the first move (step 3).
+- OVHcloud Cold Archive v2, AWS fallback.
+- Archive plans keep a single archive copy.
+- Acloud pays to bring files back when someone moves from Archive to Regular.
+- The B2 original is removed only for archive-plan accounts, 7 days after a
+  verified archive copy, with a per-file audit entry (step 3).
+- Restores above the monthly allowance: ₦100 per GB. A lost-phone restore uses
+  the same price but ignores the daily cap.
+- Line-up: Regular 32 GB to 1 TB (2 TB dropped); Archive 128 GB ₦699, 256 GB
+  ₦1,199, 512 GB ₦1,999, 1 TB ₦3,499, 2 TB ₦6,999, 5 TB ₦16,999; annual is 10x
+  monthly; free restores 2/2/2/3/5/10 GB a month; "request more storage" option
+  (Archive ₦3,499/TB, Regular ₦17,999/TB, minimum 3 TB). Price list changes land
+  with step 3.
+
+## Not done in step 1
+
+- Restores, archive plans, hot-copy removal, iOS changes (steps 2 to 4).
+- Staff console view of archive counts (query `archive_copies` directly for now).
+- A live OVHcloud trial: the upload path is checked against MinIO only. Confirm
+  the OVHcloud bucket setup and storage class on staging before turning it on.
