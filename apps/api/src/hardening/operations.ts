@@ -43,6 +43,8 @@ export class ArchiveRestoreController{
  constructor(@Inject(ArchiveRestoreService)private restores:ArchiveRestoreService){}
  @Post('quote') @HttpCode(201)quote(@Req()r:AuthRequest,@Body()b:unknown){return this.restores.quote(r.principal,b);}
  @Post(':id/confirm') @HttpCode(202)confirm(@Req()r:AuthRequest,@Param('id')id:string){return this.restores.confirm(r.principal,uuid(id));}
+ @Post(':id/checkout') @HttpCode(200)checkout(@Req()r:AuthRequest,@Param('id')id:string){return this.restores.checkout(r.principal,uuid(id));}
+ @Post(':id/payment/verify') @HttpCode(200)verify(@Req()r:AuthRequest,@Param('id')id:string){return this.restores.verifyPayment(r.principal,uuid(id));}
  @Get()list(@Req()r:AuthRequest){return this.restores.list(r.principal);}
  @Get(':id')status(@Req()r:AuthRequest,@Param('id')id:string){return this.restores.status(r.principal,uuid(id));}
  @Post(':id/items/:asset/download') @HttpCode(200)download(@Req()r:AuthRequest,@Param('id')id:string,@Param('asset')asset:string){return this.restores.authorize(r.principal,uuid(id),uuid(asset));}

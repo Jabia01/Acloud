@@ -9,6 +9,7 @@ import {downloadTTL} from '../uploads/input';
 import {DurableJobs,type DurableJob} from '../hardening/jobs';
 import {ObservabilityService} from '../hardening/observability';
 import {ArchiveStore} from './store';
+import {RestorePaymentService} from './restore-payments';
 type Q={query(sql:string,values?:unknown[]):Promise<{rows:any[];rowCount:number|null}>};
 export const GB=1_000_000_000;
 export const RESTORE_STAGE_DAYS=7,RESTORE_MAX_ITEMS=1000,RESTORE_MAX_ATTEMPTS=8,QUOTE_MINUTES=30;
@@ -23,7 +24,7 @@ const monthStart=`date_trunc('month',now() AT TIME ZONE 'UTC')::date`;
 // ACL-007 step 2: restores from the archive into a private, short-lived staging copy.
 @Injectable() export class ArchiveRestoreService{
  private readonly logger=new Logger(ArchiveRestoreService.name);
- constructor(@Inject(DatabaseService)private db:DatabaseService,@Inject(ObjectStorageProvider)private storage:ObjectStorageProvider,@Inject(ArchiveStore)private archive:ArchiveStore,@Inject(DurableJobs)private jobs:DurableJobs,@Optional()@Inject(ObservabilityService)private obs?:ObservabilityService){}
+ constructor(@Inject(DatabaseService)private db:DatabaseService,@Inject(ObjectStorageProvider)private storage:ObjectStorageProvider,@Inject(ArchiveStore)private archive:ArchiveStore,@Inject(DurableJobs)private jobs:DurableJobs,@Optional()@Inject(ObservabilityService)private obs?:ObservabilityService,@Optional()@Inject(RestorePaymentService)private payments?:RestorePaymentService){}
  // Strict switch: the row must exist and be open, in every environment.
  private async open(c?:Q){const q:Q=c??this.db;const r=(await q.query("SELECT blocked FROM beta_switches WHERE name='archive_restores'")).rows[0];return!!r&&r.blocked===false&&!!this.archive.identity();}
  private async requireOpen(c?:Q){if(!await this.open(c))throw new ServiceUnavailableException('Restores are paused');}
@@ -52,7 +53,7 @@ const monthStart=`date_trunc('month',now() AT TIME ZONE 'UTC')::date`;
    return this.projection(r);
   });}
  // Confirm: re-prices under lock. A free restore starts at once; a paid one waits for
- // server-verified payment (web checkout, separate step) and starts nothing here.
+ // server-verified payment (POST /restores/:id/checkout) and starts nothing here.
  async confirm(p:Principal,requestId:string){await this.requireOpen();
   const result=await this.db.transaction(async c=>{
    await c.query('SELECT id FROM users WHERE id=$1 FOR UPDATE',[p.userId]);if(!await this.activeUser(c,p.userId))throw new ForbiddenException('Account unavailable');
@@ -73,6 +74,9 @@ const monthStart=`date_trunc('month',now() AT TIME ZONE 'UTC')::date`;
   });
   if((result as any).payment)throw new HttpException({statusCode:402,message:'Payment required',restore:this.projection(result.request)},HttpStatus.PAYMENT_REQUIRED);
   return this.projection(result.request);}
+ // Paid restores: checkout on the web, then the server verifies the payment before anything starts.
+ async checkout(p:Principal,requestId:string){await this.requireOpen();if(!this.payments)throw new ServiceUnavailableException('Billing unavailable');return this.payments.checkout(p,requestId);}
+ async verifyPayment(p:Principal,requestId:string){if(!this.payments)throw new ServiceUnavailableException('Billing unavailable');await this.payments.verify(p,requestId);return this.status(p,requestId);}
  async status(p:Principal,requestId:string){const r=(await this.db.query('SELECT * FROM restore_requests WHERE id=$1 AND user_id=$2',[requestId,p.userId])).rows[0];if(!r)throw new NotFoundException();const items=(await this.db.query('SELECT asset_id,state,size_bytes FROM restore_request_items WHERE request_id=$1 AND user_id=$2 ORDER BY asset_id',[requestId,p.userId])).rows;return this.projection(r,items);}
  async list(p:Principal){return(await this.db.query('SELECT * FROM restore_requests WHERE user_id=$1 ORDER BY created_at DESC LIMIT 50',[p.userId])).rows.map(r=>this.projection(r));}
  // Short-lived link to the staged copy only. Never the archive, never a permanent URL.
@@ -129,6 +133,7 @@ const monthStart=`date_trunc('month',now() AT TIME ZONE 'UTC')::date`;
   if(s.ready)await c.query(`UPDATE restore_requests SET state='READY',ready_at=now(),expires_at=now()+interval '${RESTORE_STAGE_DAYS} days',updated_at=now() WHERE id=$1`,[requestId]);else await c.query("UPDATE restore_requests SET state='FAILED',updated_at=now() WHERE id=$1",[requestId]);});}
  // Schedule: re-polls provider restores, then removes staged copies past 7 days.
  async sweep(limit=200){
+  await this.payments?.reconcile().catch(()=>{this.logger.warn({code:'RESTORE_PAYMENT_RECONCILE_FAILED'});});
   if(await this.open()){const rows=(await this.db.query("SELECT i.user_id,i.request_id,i.asset_id FROM restore_request_items i JOIN restore_requests r ON r.id=i.request_id WHERE r.state='RESTORING' AND i.state IN('PENDING','REQUESTED') AND (i.lease_until IS NULL OR i.lease_until<=now()) ORDER BY i.updated_at LIMIT $1",[limit])).rows;const slot=Math.floor(Date.now()/900000);for(const r of rows)await this.jobs.enqueue('ARCHIVE_RESTORE',r.request_id+':'+r.asset_id+':'+slot,{userId:r.user_id,requestId:r.request_id,assetId:r.asset_id});}
   await this.db.query("UPDATE restore_requests SET state='CANCELLED',updated_at=now() WHERE state='QUOTED' AND quote_expires_at<now()-interval '1 day'");
   const expired=(await this.db.query("SELECT i.id,i.request_id,i.stage_key,i.stage_version_id,i.stage_binding FROM restore_request_items i JOIN restore_requests r ON r.id=i.request_id WHERE r.state='READY' AND r.expires_at<=now() AND i.state='READY' ORDER BY i.id LIMIT $1",[limit])).rows;
