@@ -43,7 +43,23 @@ Official references: https://paystack.com/docs/payments/webhooks/ , https://pays
 | 256 GB | 3,499 | 34,990 |
 | 512 GB | 6,499 | 64,990 |
 | 1 TB | 10,999 | 109,990 |
-| 2 TB | 21,999 | 219,990 |
+
+Regular 2 TB is no longer sold (owner decision, 20 December 2026). Existing 2 TB subscribers keep their plan; the plan row is inactive so it is not offered again.
+
+## Archive plans (ACL-007) — owner-approved 20 December 2026
+
+Cold storage: files come back within 48 hours, with free restores each month and ₦100 per GB above that. The plan rows (`ARCHIVE_*`, migration 024) start **inactive** and are offered only when `ARCHIVE_PLANS_ENABLED=true`. Create Paystack plans with these exact amounts before adding price rows.
+
+| Plan | Monthly (NGN) | Annual (NGN) | Free restores / month |
+| --- | ---: | ---: | ---: |
+| Archive 128 GB | 699 | 6,990 | 2 GB |
+| Archive 256 GB | 1,199 | 11,990 | 2 GB |
+| Archive 512 GB | 1,999 | 19,990 | 2 GB |
+| Archive 1 TB | 3,499 | 34,990 | 3 GB |
+| Archive 2 TB | 6,999 | 69,990 | 5 GB |
+| Archive 5 TB | 16,999 | 169,990 | 10 GB |
+
+Choosing an archive plan requires accepting the cold-storage notice (recorded in `archive_tier_consents`). Moving from a Regular plan to an Archive plan is always scheduled for the next renewal. Larger needs go through "Request more storage": Archive from ₦3,499 and Regular from ₦17,999 per TB a month, minimum 3 TB, quoted by staff.
 
 Annual is ten monthly payments (two months free), billed annually. Paystack minor-unit values are exactly the figures above multiplied by100. Display catalogue source: apps/web/lib/approved-prices.ts. Prices are display-only until matching active server price rows, canonical provider plan codes and readiness/acceptance are configured. The UI blocks mismatched, missing or ambiguous provider prices. Do not insert invented Paystack plan codes or replace historical immutable price rows.
 

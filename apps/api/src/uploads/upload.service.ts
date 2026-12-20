@@ -1,3 +1,4 @@
+import {hotVersion,isHot,COLD_STORAGE_MESSAGE} from '../archive/tier';
 import {gatedRelease} from '../launch/config';
 import {originalDownloadName} from './download-name';
 import {savedThumbnailKey} from '../restore/saved-version';
@@ -403,7 +404,9 @@ export class UploadService {
       // Previously issued storage capabilities still live until their short expiry.
       const formats=(await c.query('SELECT DISTINCT uti FROM media_manifest_resources WHERE user_id=$1 AND asset_id=$2 AND expected_sha256=$3 AND expected_size=$4 LIMIT 2',[p.userId,id,r.expected_checksum,r.verified_size_bytes])).rows;
       const name=originalDownloadName(id,r.media_type,formats.length===1?formats[0].uti:undefined);
-      return this.storage.createDownloadAuthorization(r.storage_object_key,r.storage_version_id,ownerTestTTL(downloadTTL()),name);
+      // ACL-007: an archived original is reached through a restore, never this link.
+      const version=hotVersion(r);if(!isHot(r)||!version)throw new ConflictException(COLD_STORAGE_MESSAGE);
+      return this.storage.createDownloadAuthorization(r.storage_object_key,version,ownerTestTTL(downloadTTL()),name);
     });
   }
 }
