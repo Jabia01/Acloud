@@ -101,6 +101,11 @@ ARCHIVE_BUCKET=
 ARCHIVE_ACCESS_KEY_ID=
 ARCHIVE_SECRET_ACCESS_KEY=
 ARCHIVE_STORAGE_CLASS=
+# ACL-007 step 2 restores: run only while the archive_restores switch is open and
+# the archive_restore_sweep schedule is enabled. Price above the free allowance is
+# in kobo per GB (10000 = ₦100); the daily cap does not apply to lost-phone restores.
+RESTORE_PRICE_PER_GB_MINOR=10000
+RESTORE_DAILY_CAP_BYTES=200000000000
 
 # Complex Photos creation requires separate physical fidelity acceptance.
 COMPLEX_PHOTOS_RESTORE_ENABLED=false

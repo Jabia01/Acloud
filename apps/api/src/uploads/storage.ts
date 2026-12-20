@@ -1,6 +1,7 @@
 import {storageConfig,storageBinding,type StorageConfig} from './storage-config';
 import { Injectable, Logger } from '@nestjs/common';
 import { createHash } from 'node:crypto';
+import { fixedParts } from './chunks';
 import { ListObjectVersionsCommand, AbortMultipartUploadCommand, CompleteMultipartUploadCommand, CreateMultipartUploadCommand, ListPartsCommand, UploadPartCommand, DeleteObjectCommand, GetBucketAclCommand, GetBucketVersioningCommand, GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 
@@ -31,6 +32,9 @@ export abstract class ObjectStorageProvider {
   // Server-side read of one pinned version, for the archive copy job (ACL-007).
   // Callers must hash what they read; the stream is never trusted on its own.
   async readObject(_key:string,_versionId:string):Promise<ObjectRead>{throw new Error('Unsupported storage provider');}
+  // Server-side write of restored bytes into a private staging key (ACL-007 step 2).
+  // Refuses to finish an object whose size or SHA-256 differs from the expected original.
+  async putObject(_key:string,_source:AsyncIterable<Uint8Array>,_size:number,_sha256:string):Promise<{versionId:string}>{throw new Error('Unsupported storage provider');}
 }
 function endpoint(value: string): string {
   const url = new URL(value);
@@ -171,6 +175,21 @@ export class S3ObjectStorageProvider extends ObjectStorageProvider {
       async function* body(){try{for await(const chunk of source)yield chunk;}finally{release();}}
       handed=true;return{sizeBytes:object.ContentLength,versionId,body:body()};
     }finally{if(!handed)this.releaseClient(client);}
+  }
+  async putObject(key:string,source:AsyncIterable<Uint8Array>,size:number,sha256:string):Promise<{versionId:string}>{
+    const client=this.client(false,1),digest=createHash('sha256'),Bucket=this.bucket,md5=(b:Buffer)=>createHash('md5').update(b).digest('base64');let bytes=0,upload:string|undefined;const parts:{PartNumber:number;ETag:string}[]=[];
+    try{
+      await this.ensurePrivate(client);
+      for await(const part of fixedParts(source,64*1024*1024)){
+        bytes+=part.length;if(bytes>size)throw new Error('Staged size mismatch');digest.update(part);
+        upload??=(await this.send(client,new CreateMultipartUploadCommand({Bucket,Key:key,ContentType:'application/octet-stream'}))).UploadId;if(!upload)throw new Error('Staging unavailable');
+        const n=parts.length+1,r=await this.send(client,new UploadPartCommand({Bucket,Key:key,UploadId:upload,PartNumber:n,Body:part,ContentLength:part.length,ContentMD5:md5(part)}),{abortSignal:AbortSignal.timeout(30*60*1000)});parts.push({PartNumber:n,ETag:r.ETag});
+      }
+      if(bytes!==size||digest.digest('hex')!==sha256)throw new Error('Staged integrity mismatch');
+      if(!upload){const empty=Buffer.alloc(0);const r=await this.send(client,new PutObjectCommand({Bucket,Key:key,Body:empty,ContentLength:0,ContentMD5:md5(empty),ContentType:'application/octet-stream'}));if(!r.VersionId||r.VersionId==='null')throw new Error('Versioning required');return{versionId:r.VersionId};}
+      const r=await this.send(client,new CompleteMultipartUploadCommand({Bucket,Key:key,UploadId:upload,MultipartUpload:{Parts:parts}}),{abortSignal:AbortSignal.timeout(10*60*1000)});upload=undefined;
+      if(!r.VersionId||r.VersionId==='null')throw new Error('Versioning required');return{versionId:r.VersionId};
+    }finally{if(upload)await this.send(client,new AbortMultipartUploadCommand({Bucket,Key:key,UploadId:upload})).catch(()=>{});this.releaseClient(client);}
   }
   async createDownloadAuthorization(key: string, versionId: string, ttlSeconds: number,filename?:string): Promise<DownloadAuthorization> {
     if(!versionId||versionId==='null'||!Number.isInteger(ttlSeconds)||ttlSeconds<1||ttlSeconds>60)throw new Error('Invalid download authorization');
