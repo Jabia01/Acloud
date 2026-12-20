@@ -6,7 +6,7 @@ export type VerifiedPayment={id:string;reference:string;status:string;amount:num
 export type ProviderSubscription={code:string;customerCode:string;planCode:string;status:string;nextPaymentDate:string|null;invoiceReferences?:string[]};
 export abstract class BillingProvider {
  abstract createCustomer(userId:string,email:string):Promise<string>;
- abstract initializeCheckout(email:string,reference:string,price:Price):Promise<string>;
+ abstract initializeCheckout(email:string,reference:string,price:Price,callbackPath?:string):Promise<string>;
  abstract verifyTransaction(reference:string):Promise<VerifiedPayment>;
  abstract createSubscription(customer:string,price:Price,start:Date,authorization?:string):Promise<ProviderSubscription>;
  abstract cancelSubscription(code:string):Promise<void>;
@@ -26,9 +26,9 @@ export class PaystackBillingProvider extends BillingProvider {
   if(c.metadata?.account_id!==userId||typeof c.customer_code!=='string')throw new ServiceUnavailableException('Billing identity unavailable');return c.customer_code;
  }
  async validatePrice(p:Price){const d=await this.request(`/plan/${encodeURIComponent(p.provider_plan_code)}`);if(d.plan_code!==p.provider_plan_code||d.is_deleted===true||d.is_archived===true||Number(d.amount)!==Number(p.amount_minor)||d.currency!==p.currency||d.interval!==(p.billing_interval==='MONTHLY'?'monthly':'annually')||d.domain?.toUpperCase()!==p.environment)throw new ServiceUnavailableException('Pricing unavailable');}
- async initializeCheckout(email:string,reference:string,p:Price){const origin=process.env.WEB_ORIGIN;if(!origin)throw new ServiceUnavailableException('Billing unavailable');const u=new URL(origin);if(u.username||u.password||(process.env.NODE_ENV==='production'&&u.protocol!=='https:'))throw new ServiceUnavailableException('Billing unavailable');
+ async initializeCheckout(email:string,reference:string,p:Price,callbackPath='/billing/success'){if(!/^\/[a-z/-]{1,80}$/.test(callbackPath))throw new ServiceUnavailableException('Checkout unavailable');const origin=process.env.WEB_ORIGIN;if(!origin)throw new ServiceUnavailableException('Billing unavailable');const u=new URL(origin);if(u.username||u.password||(process.env.NODE_ENV==='production'&&u.protocol!=='https:'))throw new ServiceUnavailableException('Billing unavailable');
   // First period is a one-off exact-price payment. Recurrence starts only after verification.
-  const d=await this.request('/transaction/initialize',{email,amount:String(p.amount_minor),currency:p.currency,reference,callback_url:new URL('/billing/success',u).href,channels:['card']});if(d.reference!==reference||!safeCheckoutUrl(d.authorization_url))throw new ServiceUnavailableException('Checkout unavailable');return d.authorization_url;
+  const d=await this.request('/transaction/initialize',{email,amount:String(p.amount_minor),currency:p.currency,reference,callback_url:new URL(callbackPath,u).href,channels:['card']});if(d.reference!==reference||!safeCheckoutUrl(d.authorization_url))throw new ServiceUnavailableException('Checkout unavailable');return d.authorization_url;
  }
  async verifyTransaction(reference:string){const d=await this.request(`/transaction/verify/${encodeURIComponent(reference)}`);return{id:String(d.id),reference:d.reference,status:d.status,amount:d.amount,currency:d.currency,customerCode:d.customer?.customer_code,paidAt:d.paid_at,authorization:d.authorization?.reusable?d.authorization.authorization_code:undefined,domain:d.domain};}
  private subscription(d:any):ProviderSubscription{return{code:d.subscription_code,customerCode:typeof d.customer==='object'?d.customer.customer_code:'',planCode:typeof d.plan==='object'?d.plan.plan_code:'',status:d.status,nextPaymentDate:d.next_payment_date??null,invoiceReferences:(d.invoices??[]).map((i:any)=>i.transaction?.reference).filter((r:unknown)=>typeof r==='string').slice(0,100)};}

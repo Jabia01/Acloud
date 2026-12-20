@@ -2,7 +2,8 @@
 
 Status: approved by the owner on 2026-12-20 with all defaults, except restores
 above the free allowance cost ₦100 per GB. Step 1 implemented. Step 2 server side
-implemented except the Paystack payment for paid restores and the web restore page.
+implemented, including Paystack payment for paid restores; the web restore page
+is still to do.
 Steps 3 and 4 not started.
 Full spec (Claude Doc): https://claude.ai/artifact/YRatQWi7VoaRWzuB74gccr
 
@@ -68,8 +69,18 @@ Each step is its own pull request and sits behind a server kill switch.
 - `POST /restores/:id/confirm` re-prices under the account lock. A free restore
   starts at once and counts against the monthly allowance (`restore_usage`, UTC
   calendar month). A paid restore moves to `PAYMENT_REQUIRED`, answers HTTP 402
-  and starts nothing; the Paystack checkout that starts it after verified payment
-  is the remaining part of this step.
+  and starts nothing.
+- `POST /restores/:id/checkout` opens a one-off Paystack card payment for the
+  exact quoted amount, with a server-generated `restore-<uuid>` reference (one open
+  checkout per request, reused for 30 minutes). The restore starts only after the
+  server verifies the transaction with Paystack: reference, amount, currency, test
+  or live environment and status. The `charge.success` webhook, `POST
+  /restores/:id/payment/verify` (return from Paystack) and the restore sweep
+  (missed webhooks, for a day) all settle through the same locked path, so a
+  replay starts nothing twice. Every payment is also written to
+  `billing_transactions`.
+- A payment that lands when nothing can start (account deletion begun, request
+  cancelled, or already paid) is kept as `REVIEW` for a staff refund.
 - Free allowance comes from `billing_plans.restore_allowance_bytes` (0 on every
   plan until step 3 adds archive plans).
 - Daily cap per account (`RESTORE_DAILY_CAP_BYTES`, default 200 GB). A lost-phone
@@ -99,7 +110,8 @@ Each step is its own pull request and sits behind a server kill switch.
 - Bucket rule: abort incomplete multipart uploads after 1 day.
 - Restores: switch `archive_restores` (starts blocked), schedule
   `archive_restore_sweep` (disabled by default), `RESTORE_PRICE_PER_GB_MINOR`
-  (10000 = ₦100) and `RESTORE_DAILY_CAP_BYTES`. Migration 022.
+  (10000 = ₦100) and `RESTORE_DAILY_CAP_BYTES`. Migrations 022 and 023. Paid restores also need
+  billing switched on (`BILLING_ENABLED` and a Paystack key).
 
 ## Turning step 1 on
 
@@ -133,8 +145,9 @@ copies stay; nothing in B2 is touched.
 
 ## Not done in step 2
 
-- Paystack checkout for paid restores (one-off payment, webhook-verified,
-  idempotent) and the web restore page.
+- The web restore page (the API is ready). Paystack returns people to
+  `/billing/success` for now.
+- Automatic refunds for `REVIEW` payments (staff refund by hand).
 - Restore-ready notification email, and refunding allowance for items that fail.
 - Lost-phone restores are still capped at 1,000 items per request.
 - A live provider restore: OVHcloud and AWS restore calls are untested here.

@@ -2,10 +2,11 @@ import {storageCostEstimate} from './storage-cost';
 import {ownerPaymentTestConfiguration} from '../../../../infrastructure/railway/owner-payment-test.cjs';
 import {BetaPolicy} from '../beta/policy';
 import {paymentConfiguration} from './configuration';
-import {BadRequestException,ConflictException,Inject,Injectable,UnauthorizedException,ServiceUnavailableException,ForbiddenException} from '@nestjs/common';
+import {Optional,BadRequestException,ConflictException,Inject,Injectable,UnauthorizedException,ServiceUnavailableException,ForbiddenException} from '@nestjs/common';
 import {createHash,randomUUID} from 'node:crypto';
 import type {PoolClient} from 'pg';
 import {DatabaseService} from '../database.service';
+import {RestorePaymentService,RESTORE_REFERENCE} from '../archive/restore-payments';
 import {object,uuid} from '../auth/input';
 import type {Principal} from '../auth/auth.service';
 import {BillingProvider,type VerifiedPayment,safeCheckoutUrl} from './provider';
@@ -13,7 +14,7 @@ import {billingAudit,EntitlementService,periodEnd} from './entitlement';
 const fingerprint=(v:Buffer|string)=>createHash('sha256').update(v).digest('hex');
 @Injectable()
 export class BillingService {
- constructor(@Inject(DatabaseService)private readonly db:DatabaseService,@Inject(BillingProvider)private readonly provider:BillingProvider,@Inject(BetaPolicy)private readonly beta:BetaPolicy){}
+ constructor(@Inject(DatabaseService)private readonly db:DatabaseService,@Inject(BillingProvider)private readonly provider:BillingProvider,@Inject(BetaPolicy)private readonly beta:BetaPolicy,@Optional()@Inject(RestorePaymentService)private readonly restorePayments?:RestorePaymentService){}
  private async lock(c:PoolClient,userId:string,p?:Principal){const u=(await c.query("SELECT id,email,status,privacy_state FROM users WHERE id=$1 FOR UPDATE",[userId])).rows[0];if(!u||p&&(u.status!=='ACTIVE'||u.privacy_state!=='ACTIVE'))throw new UnauthorizedException('Authentication required');if(p&&!(await c.query('SELECT s.id FROM sessions s LEFT JOIN devices d ON d.id=s.device_id WHERE s.id=$1 AND s.user_id=$2 AND s.revoked_at IS NULL AND s.expires_at>now() AND (s.device_id IS NULL OR d.revoked_at IS NULL)',[p.sessionId,userId])).rowCount)throw new UnauthorizedException('Authentication required');await EntitlementService.lock(c,userId);return u;}
  private async privateTestAccess(c:PoolClient,p:Principal){const cfg=ownerPaymentTestConfiguration();if(!cfg)return;if(!cfg.active||p.userId!==cfg.account||!p.deviceId)throw new ForbiddenException('Private payment test unavailable');
   const live=(await c.query(`SELECT s.id FROM sessions s JOIN users u ON u.id=s.user_id JOIN devices d ON d.id=s.device_id AND d.user_id=u.id WHERE s.id=$1 AND s.user_id=$2 AND s.device_id=$3 AND s.revoked_at IS NULL AND s.expires_at>now() AND d.revoked_at IS NULL AND d.platform='web' AND u.status='ACTIVE' AND u.privacy_state='ACTIVE' AND u.email_verified_at IS NOT NULL AND u.abuse_review=false`,[p.sessionId,cfg.account,p.deviceId])).rows[0];
@@ -81,7 +82,8 @@ export class BillingService {
  }
  async webhook(raw:Buffer,signature:string){if(!raw||raw.length>262144||!this.provider.validateWebhookSignature(raw,signature))throw new UnauthorizedException('Invalid webhook');let e:any;try{e=JSON.parse(raw.toString());}catch{throw new BadRequestException('Invalid event');}if(typeof e.event!=='string'||!e.data||typeof e.data!=='object')throw new BadRequestException('Invalid event');const hash=fingerprint(raw),key=`${e.event}:${hash}`;if((await this.db.query('SELECT id FROM billing_webhook_events WHERE event_key=$1',[key])).rowCount)return{received:true};
   let processed=false;const d=e.data;
-  if(e.event==='charge.success')processed=await this.settle(d.reference,undefined,true);
+  if(e.event==='charge.success'&&typeof d.reference==='string'&&RESTORE_REFERENCE.test(d.reference))processed=this.restorePayments?await this.restorePayments.settle(d.reference):false;
+  else if(e.event==='charge.success')processed=await this.settle(d.reference,undefined,true);
   else if(e.event==='invoice.update'&&d.transaction?.reference&&d.subscription?.subscription_code)processed=await this.settle(d.transaction.reference,d.subscription.subscription_code,true);
   else if(['invoice.payment_failed','subscription.disable','subscription.not_renew'].includes(e.event)){
    const code=d.subscription?.subscription_code??d.subscription_code;if(typeof code==='string'){
