@@ -3,7 +3,7 @@ import React,{type ReactNode} from 'react';
 import Link from 'next/link';
 import {usePathname,useSearchParams} from 'next/navigation';
 import {Brand} from './brand';
-const routes=[['/dashboard','Overview','◫'],['/photos','Photos','▧'],['/videos','Videos','▷'],['/devices','Devices','▱'],['/sessions','Sessions','◷'],['/account','Account','◎']] as const;
+const routes=[['/dashboard','Overview','◫'],['/photos','Photos','▧'],['/videos','Videos','▷'],['/devices','Devices','▱'],['/sessions','Sessions','◷'],['/restores','Restores','↺'],['/account','Account','◎']] as const;
 export function CustomerFrame({children}:{children:ReactNode}){
  const pathname=usePathname()||'/dashboard';
  const query=useSearchParams();

@@ -78,6 +78,8 @@ const monthStart=`date_trunc('month',now() AT TIME ZONE 'UTC')::date`;
  async checkout(p:Principal,requestId:string){await this.requireOpen();if(!this.payments)throw new ServiceUnavailableException('Billing unavailable');return this.payments.checkout(p,requestId);}
  async verifyPayment(p:Principal,requestId:string){if(!this.payments)throw new ServiceUnavailableException('Billing unavailable');await this.payments.verify(p,requestId);return this.status(p,requestId);}
  async status(p:Principal,requestId:string){const r=(await this.db.query('SELECT * FROM restore_requests WHERE id=$1 AND user_id=$2',[requestId,p.userId])).rows[0];if(!r)throw new NotFoundException();const items=(await this.db.query('SELECT asset_id,state,size_bytes FROM restore_request_items WHERE request_id=$1 AND user_id=$2 ORDER BY asset_id',[requestId,p.userId])).rows;return this.projection(r,items);}
+ // Files the person can restore: protected items with a verified archive copy. Ids, sizes and dates only.
+ async archived(p:Principal,cursor?:string){if(cursor!==undefined)uuid(cursor);const rows=(await this.db.query("SELECT a.id,a.media_type,a.protected_at,x.size_bytes FROM assets a JOIN archive_copies x ON x.asset_id=a.id AND x.user_id=a.user_id WHERE a.user_id=$1 AND a.status='PROTECTED' AND a.privacy_deleted_at IS NULL AND x.state='VERIFIED' AND ($2::uuid IS NULL OR a.id>$2) ORDER BY a.id LIMIT 101",[p.userId,cursor??null])).rows;const page=rows.slice(0,100);return{items:page.map(r=>({assetId:r.id,mediaType:r.media_type,protectedAt:r.protected_at,sizeBytes:Number(r.size_bytes)})),nextCursor:rows.length>100?page.at(-1)!.id:null,restoresOpen:await this.open()};}
  async list(p:Principal){return(await this.db.query('SELECT * FROM restore_requests WHERE user_id=$1 ORDER BY created_at DESC LIMIT 50',[p.userId])).rows.map(r=>this.projection(r));}
  // Short-lived link to the staged copy only. Never the archive, never a permanent URL.
  async authorize(p:Principal,requestId:string,assetId:string){if(!p.deviceId)throw new ForbiddenException('Device session required');await this.requireOpen();
@@ -85,7 +87,7 @@ const monthStart=`date_trunc('month',now() AT TIME ZONE 'UTC')::date`;
   if(!i)throw new NotFoundException();this.assertStage(i.stage_binding);
   const authorization=await this.storage.createDownloadAuthorization(i.stage_key,i.stage_version_id,downloadTTL());
   await this.audit(this.db,'ACCOUNT','RESTORE_DOWNLOAD_AUTHORIZED',requestId,requestId,'RECORDED',p.userId);
-  return{assetId,sizeBytes:Number(i.size_bytes),authorization};}
+  return{...authorization,assetId,sizeBytes:Number(i.size_bytes)};}
  private assertStage(binding:string|null){const current=this.storage.identity().binding;if((binding??null)!==(current??null))throw new Error('Staging binding mismatch');}
  // Worker: asks the provider for the file, then stages and re-verifies it.
  async restoreItem(userId:string,requestId:string,assetId:string,job?:Pick<DurableJob,'id'>){

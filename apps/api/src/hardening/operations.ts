@@ -2,7 +2,7 @@ import {LifecycleService} from '../lifecycle/service';import {LifecycleLedger} f
 import {EncryptedAuditExport} from '../beta/archive';import {BetaErrorReporter} from '../beta/errors';
 import {DurableEmailQueue} from './email';
 import {ArchiveService} from '../archive/service';import {ArchiveRestoreService} from '../archive/restores';import {uuid} from '../auth/input';import {ArchiveStore,createArchiveStore} from '../archive/store';import {archiveConfig} from '../archive/config';
-import {Body,Controller,Get,Post,Param,Req,HttpCode,Inject,Injectable,Module,UseGuards,UseInterceptors} from '@nestjs/common';
+import {Query,Body,Controller,Get,Post,Param,Req,HttpCode,Inject,Injectable,Module,UseGuards,UseInterceptors} from '@nestjs/common';
 import {DatabaseService} from '../database.service';import {AuthModule} from '../auth/auth.module';import {SessionGuard,type AuthRequest} from '../auth/session.guard';import {AuthNoStore} from '../auth/safe-errors';import {PasswordService} from '../auth/password.service';import {BillingModule} from '../billing/module';import {BillingService} from '../billing/service';import {AdminModule} from '../admin/module';import {AdminService} from '../admin/service';import {AdminGuard,AdminRateLimit,type AdminRequest} from '../admin/guard';import {ObjectStorageProvider} from '../uploads/storage';
 import {UploadService} from '../uploads/upload.service';
 import {alertSinkFromEnvironment} from './alert-email';
@@ -46,6 +46,7 @@ export class ArchiveRestoreController{
  @Post(':id/checkout') @HttpCode(200)checkout(@Req()r:AuthRequest,@Param('id')id:string){return this.restores.checkout(r.principal,uuid(id));}
  @Post(':id/payment/verify') @HttpCode(200)verify(@Req()r:AuthRequest,@Param('id')id:string){return this.restores.verifyPayment(r.principal,uuid(id));}
  @Get()list(@Req()r:AuthRequest){return this.restores.list(r.principal);}
+ @Get('archived')archived(@Req()r:AuthRequest,@Query('cursor')cursor?:string){return this.restores.archived(r.principal,cursor);}
  @Get(':id')status(@Req()r:AuthRequest,@Param('id')id:string){return this.restores.status(r.principal,uuid(id));}
  @Post(':id/items/:asset/download') @HttpCode(200)download(@Req()r:AuthRequest,@Param('id')id:string,@Param('asset')asset:string){return this.restores.authorize(r.principal,uuid(id),uuid(asset));}
 }
