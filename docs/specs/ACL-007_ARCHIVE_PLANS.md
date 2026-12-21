@@ -1,10 +1,9 @@
 # ACL-007 Archive plans
 
 Status: approved by the owner on 2026-12-20 with all defaults, except restores
-above the free allowance cost ₦100 per GB. Step 1 implemented. Step 2 server side
-implemented, including Paystack payment for paid restores; the web restore page
-is still to do.
-Steps 3 and 4 not started.
+above the free allowance cost ₦100 per GB. Steps 1 and 2 implemented, including
+Paystack payment for paid restores and the web restore page. Step 3 implemented,
+including the 90-day move for free accounts (step 3b). Step 4 not started.
 Full spec (Claude Doc): https://claude.ai/artifact/YRatQWi7VoaRWzuB74gccr
 
 Acloud adds a second, cheaper line of plans that keep files in cold storage.
@@ -143,10 +142,79 @@ copies stay; nothing in B2 is touched.
   (Archive ₦3,499/TB, Regular ₦17,999/TB, minimum 3 TB). Price list changes land
   with step 3.
 
+## Step 3 behaviour (archive plans)
+
+- Migration 024 adds `billing_plans.storage_tier` (REGULAR/ARCHIVE), the six
+  `ARCHIVE_*` plans **inactive** with their free restore allowances, retires
+  Regular 2 TB (`active=false`; existing subscribers keep it), and adds
+  `assets.storage_tier` (HOT/ARCHIVED/RESTORING), `original_removed_at`,
+  `original_purged_at`, `hot_version_id` and `archive_tier_consents`.
+- Archive plans are listed and sold only when `ARCHIVE_PLANS_ENABLED=true` and
+  their rows and prices are active. Choosing one needs `acceptColdStorage: true`
+  (the website shows the cold-storage notice and a checkbox); the consent is stored
+  in `archive_tier_consents` and `billing_audit`. Regular to Archive is always a
+  scheduled change at the next renewal; checkout refuses it.
+- Hot-copy removal (`ARCHIVE_HOT_REMOVAL` job, queued by the disabled
+  `archive_tiering_sweep` schedule every 15 minutes) runs only while
+  `archive_tiering` is open, for accounts on an **active, paid archive plan** with a
+  recorded consent, no deletion request and no data hold, and only for files whose
+  archive copy is VERIFIED for the exact protected size and SHA-256 at least
+  `ARCHIVE_HOT_REMOVAL_DAYS` (minimum 7) days ago. The archive must still report the
+  copy. The decision is written and audited (`REQUESTED`) before the exact B2
+  version is deleted; removal is confirmed against the bucket listing (`REMOVED`)
+  and retried until then. The file stays PROTECTED.
+- Archived originals are never served by the normal download or device restore
+  paths ("In cold storage"); people use the restore flow. Previews and saved
+  thumbnails stay hot.
+- Back on an active paid Regular plan, the sweep queues `ARCHIVE_REHYDRATE`, newest
+  first, at Acloud's cost: the archive restore is requested, the bytes are written
+  back to the same B2 key, hashed on the way in and read back, and only a matching
+  version becomes `hot_version_id`. `storage_version_id` never changes, so saved
+  version ids and thumbnails stay valid. Leaving the Regular plan mid-way leaves the
+  file archived.
+- Account deletion lists only B2 versions that still exist (removed originals are
+  skipped, rehydrated versions are included).
+
+## Step 3b behaviour (free accounts)
+
+- Sign-up and the pricing page say that full-quality copies of files saved more than
+  90 days ago move to cold storage, with an email 14 days before the first move.
+- With `archive_free_tiering` **and** `archive_tiering` open, the tiering sweep sends
+  each free account (Free 5 GB entitlement, no paid, past-due or grace subscription,
+  no staff-granted storage) one notice email (`storage`, fixed wording, only the date)
+  once it has a file older than 76 days with a verified archive copy. The notice is
+  recorded in `free_archive_notices` with `moves_from` at least 14 days later.
+- From `moves_from`, files protected more than 90 days ago (and with a verified copy
+  at least 7 days old) go through the same audited hot-copy removal as archive plans.
+- Upgrading to a Regular plan brings them back to B2 as above.
+
+## Turning step 3 on
+
+1. Merge, run the migrate job (migration 024) and re-apply grants.
+2. Create the Paystack plans (docs/PAYSTACK_SETUP.md), add price rows, activate
+   the `ARCHIVE_*` plan rows, and set `ARCHIVE_PLANS_ENABLED=true` on the API.
+3. Test with the owner's account first. When it passes, open `archive_tiering` in
+   staff web /admin and enable the schedule:
+   `UPDATE durable_schedules SET enabled=true WHERE name='archive_tiering_sweep';`
+
+4. For the free-account move, open `archive_free_tiering` as well. Notices go out
+   first; the first moves happen 14 days later. Update the Terms of service wording
+   before opening it.
+
+Blocking `archive_tiering` stops removal and rehydration at once; blocking
+`archive_free_tiering` stops free-account notices and moves. Nothing already
+archived is lost.
+
+## Not done in step 3
+
+- The Terms of service page does not yet mention the free-account move (sign-up
+  and pricing do).
+- Files that were rehydrated keep their hot copy if the person later returns to an
+  archive plan (safe, costs a little more).
+- Staff console view of tier counts; "Request more storage" is a support email.
+
 ## Not done in step 2
 
-- The web restore page (the API is ready). Paystack returns people to
-  `/billing/success` for now.
 - Automatic refunds for `REVIEW` payments (staff refund by hand).
 - Restore-ready notification email, and refunding allowance for items that fail.
 - Lost-phone restores are still capped at 1,000 items per request.

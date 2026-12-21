@@ -127,8 +127,9 @@ export class LifecycleService {
             const uploads = (await this.db.query('SELECT * FROM upload_sessions WHERE asset_id=$1 AND user_id=$2', [a.id, user])).rows;
             if (uploads.some(u => u.verification_lease_until && new Date(u.verification_lease_until) > new Date()))
                 throw new ConflictException('Verification pending');
-            const known = new Set<string>([a.storage_version_id, ...uploads.map(u => u.completed_version_id)].filter(v => v && v !== 'null'));
             const visible = await this.storage.versionsForDeletion(a.storage_object_key);
+            // ACL-007: a removed original is listed only while the bucket still holds it; a rehydrated version is always ours.
+            const known = new Set<string>([a.original_removed_at && !visible.includes(a.storage_version_id) ? null : a.storage_version_id, a.hot_version_id, ...uploads.map(u => a.original_removed_at && u.completed_version_id === a.storage_version_id && !visible.includes(u.completed_version_id) ? null : u.completed_version_id)].filter(v => v && v !== 'null'));
             if (visible.length > 1000)
                 throw new ConflictException('Version inventory bound');
             const resource = (await this.db.query('SELECT id FROM media_manifest_resources WHERE asset_id=$1 AND user_id=$2', [a.id, user])).rows[0]?.id ?? null;

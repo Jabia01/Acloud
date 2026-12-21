@@ -1,5 +1,6 @@
 import {gatedRelease,releaseBinding} from '../launch/config';
 import {protectedVersion} from './saved-version';
+import {hotVersion,isHot,COLD_STORAGE_MESSAGE} from '../archive/tier';
 import {thumbnailAccess} from './thumbnail-access';
 import {thumbnailInput,thumbnailAccountBudget} from './thumbnail-policy';
 import {requirePreviewResource} from './preview-policy';
@@ -23,7 +24,7 @@ export {protectedVersion} from './saved-version';
  private projection(r:any){return{id:r.id,cloudVersionId:protectedVersion(r),mediaType:r.media_type,expectedSize:Number(r.verified_size_bytes),expectedSha256:r.expected_checksum,resourcePolicy:'SINGLE_PROTECTED_RESOURCE' as const};}
  async status(p:Principal){return this.db.transaction(async c=>{await this.lock(c,p);if(ownerTestConfigured()){try{const ids=await ownerTestRestoreIds(c,p);return{RESTORE_BETA_ACCEPTED:false,OWNER_DEVICE_TEST:true,OWNER_DEVICE_TEST_ASSET_IDS:ids};}catch(e){if(e instanceof ForbiddenException)return{RESTORE_BETA_ACCEPTED:false};throw e;}}try{await this.gate(c,p);return{RESTORE_BETA_ACCEPTED:true};}catch(e){if(e instanceof ForbiddenException||e instanceof ServiceUnavailableException){const test=developmentRestoreAsset();if(test && !betaConfiguration().enabled && p.deviceId){try{await this.gate(c,p,test);return{RESTORE_BETA_ACCEPTED:false,DEVELOPMENT_RESTORE_TEST_ASSET_ID:test};}catch{}}return{RESTORE_BETA_ACCEPTED:false};}throw e;}});}
  async evidence(p:Principal,id:string,manifestId?:string){if(!p.deviceId)throw new ForbiddenException('Device session required');return this.db.transaction(async c=>{await this.lock(c,p);await this.gate(c,p,id);await this.manifestPolicy(c,p,id,manifestId);return this.projection(await this.asset(c,p,id));});}
- async authorize(p:Principal,id:string,value:unknown,manifestId?:string){if(!p.deviceId)throw new ForbiddenException('Device session required');const version=this.input(value);return this.db.transaction(async c=>{await this.lock(c,p);await this.gate(c,p,id);await this.manifestPolicy(c,p,id,manifestId);const r=await this.asset(c,p,id);if(protectedVersion(r)!==version)throw new ConflictException('Protected version changed');const metadata=await this.storage.getObjectMetadata(r.storage_object_key,r.storage_version_id);if(!metadata||metadata.sizeBytes!==Number(r.verified_size_bytes)||metadata.versionId!==r.storage_version_id)throw new ConflictException('Protected object unavailable');const authorization=await this.storage.createDownloadAuthorization(r.storage_object_key,r.storage_version_id,ownerTestTTL(downloadTTL()));return{evidence:this.projection(r),authorization};});}
+ async authorize(p:Principal,id:string,value:unknown,manifestId?:string){if(!p.deviceId)throw new ForbiddenException('Device session required');const version=this.input(value);return this.db.transaction(async c=>{await this.lock(c,p);await this.gate(c,p,id);await this.manifestPolicy(c,p,id,manifestId);const r=await this.asset(c,p,id);if(protectedVersion(r)!==version)throw new ConflictException('Protected version changed');const hot=hotVersion(r);if(!isHot(r)||!hot)throw new ConflictException(COLD_STORAGE_MESSAGE);const metadata=await this.storage.getObjectMetadata(r.storage_object_key,hot);if(!metadata||metadata.sizeBytes!==Number(r.verified_size_bytes)||metadata.versionId!==hot)throw new ConflictException('Protected object unavailable');const authorization=await this.storage.createDownloadAuthorization(r.storage_object_key,hot,ownerTestTTL(downloadTTL()));return{evidence:this.projection(r),authorization};});}
  async recheck(p:Principal,id:string,value:unknown){const version=this.input(value);const evidence=await this.evidence(p,id);if(evidence.cloudVersionId!==version)throw new ConflictException('Protected version changed');return evidence;}
  private async previewAsset(c:PoolClient,p:Principal,id:string,maximumBytes?:number,thumbnailWrite?:boolean){
   await this.lock(c,p);if(thumbnailWrite===undefined)await this.gate(c,p,id);else await thumbnailAccess(c,p,id,thumbnailWrite,this.beta);const r=await this.asset(c,p,id);
@@ -35,9 +36,10 @@ export {protectedVersion} from './saved-version';
  async previewAuthorize(p:Principal,id:string,value:unknown){
   if(!p.deviceId)throw new ForbiddenException('Device session required');const version=this.input(value);
   return this.db.transaction(async c=>{const r=await this.previewAsset(c,p,id);if(protectedVersion(r)!==version)throw new ConflictException('Protected version changed');
-   const metadata=await this.storage.getObjectMetadata(r.storage_object_key,r.storage_version_id);
-   if(!metadata||metadata.sizeBytes!==Number(r.verified_size_bytes)||metadata.versionId!==r.storage_version_id)throw new ConflictException('Protected object unavailable');
-   const authorization=await this.storage.createDownloadAuthorization(r.storage_object_key,r.storage_version_id,ownerTestTTL(downloadTTL()));
+   const hot=hotVersion(r);if(!isHot(r)||!hot)throw new ConflictException(COLD_STORAGE_MESSAGE);
+   const metadata=await this.storage.getObjectMetadata(r.storage_object_key,hot);
+   if(!metadata||metadata.sizeBytes!==Number(r.verified_size_bytes)||metadata.versionId!==hot)throw new ConflictException('Protected object unavailable');
+   const authorization=await this.storage.createDownloadAuthorization(r.storage_object_key,hot,ownerTestTTL(downloadTTL()));
    return{evidence:this.previewProjection(r),authorization};
   });
  }

@@ -26,3 +26,7 @@ for(const status of [401,403,404,409,429,500])test(`download failure ${status} r
  await assert.rejects(authorizeOriginalDownload({path:`/assets/${id}/download`,token:'generated',apiBase:api,storageOrigin:storage,signal:new AbortController().signal,fetcher}),e=>e instanceof DownloadError&&e.status===(status===500?503:status)&&!e.message.includes('PRIVATE'));
 });
 test('invalid dates and URL fragments never become download links',()=>{const grant={method:'GET',url:storage+'/file',expiresAt:'invalid'};assert.equal(safeDownload(grant),null);assert.equal(safeDownload({...grant,url:storage+'/file#secret',expiresAt:new Date(Date.now()+60000).toISOString()}),null)});
+test('archived originals point people to the Restores page instead of a link',async()=>{
+ const fetcher=(async()=>Response.json({message:'In cold storage'},{status:409})) as typeof fetch;
+ await assert.rejects(authorizeOriginalDownload({path:`/assets/${id}/download`,token:'generated',apiBase:api,storageOrigin:storage,signal:new AbortController().signal,fetcher}),e=>e instanceof DownloadError&&e.status===409&&/cold storage/.test(e.message)&&/Restores/.test(e.message));
+});

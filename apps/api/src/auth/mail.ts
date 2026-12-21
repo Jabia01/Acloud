@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import type {PoolClient} from 'pg';
 import * as nodemailer from 'nodemailer';
 
-export interface AccountMail { to: string; kind: 'verify' | 'reset' | 'security' | 'billing' | 'deletion' | 'invite'; token: string; lifecycleEvent?: 'REQUESTED' | 'CANCELLED' | 'PARTIAL' | 'COMPLETED' }
+export interface AccountMail { to: string; kind: 'verify' | 'reset' | 'security' | 'billing' | 'deletion' | 'invite' | 'storage'; token: string; lifecycleEvent?: 'REQUESTED' | 'CANCELLED' | 'PARTIAL' | 'COMPLETED' }
 // SMTP_FROM may be a bare address or "Name <address>"; the app adds its own display
 // name, so only the address is used. Returns undefined for anything else.
 export function senderAddress(value:string|undefined):string|undefined{if(!value||/[\r\n]/.test(value))return undefined;const m=/^[^<>]*<([^<>\s]+)>\s*$/.exec(value.trim()),address=m?m[1]!:value.trim();return /^[^\s@<>",]+@[^\s@<>",]+\.[^\s@<>",]+$/.test(address)?address:undefined;}
@@ -50,6 +50,8 @@ export function betaEmailLink(message:AccountMail,originValue:string){const orig
 function accountText(message:AccountMail,originValue:string){
   let text='An account '+message.kind+' event occurred. Sign in through your trusted account website to review it.';
   if(message.kind==='deletion'){const messages={REQUESTED:'Account deletion was requested. Your sessions were revoked and renewal is being stopped. Cloud data is retained during the cancellation window. Use the cancellation details you saved on your trusted account website. Your device Photos are unchanged.',CANCELLED:'Account deletion was cancelled. Sign in again. Subscription renewal remains cancelled. Your device Photos are unchanged.',PARTIAL:'Account deletion requires further processing. Access remains restricted. Completed steps are recorded and remaining steps are being retried or reviewed. Your device Photos are unchanged.',COMPLETED:'Your account deletion completed. Cloud objects covered by the verified deletion inventory were removed. Necessary billing, security and deletion evidence may be retained according to the reviewed policy. Your device Photos are unchanged.'};if(!message.lifecycleEvent)throw new Error('Lifecycle notification unavailable');text=messages[message.lifecycleEvent];}
+  // ACL-007 step 3b: fixed wording; the token carries only the move date (YYYY-MM-DD).
+  if(message.kind==='storage'){if(!/^\d{4}-\d{2}-\d{2}$/.test(message.token))throw new Error('Invalid storage notice');text='Your free Acloud plan keeps recent photos and videos ready to download. From '+message.token+', full-quality copies of files saved more than 90 days ago move to cold storage. They stay safe and you still see their previews. To download one you request it on the website and it is ready within 48 hours; restores cost ₦100 per GB and you see the price before you confirm. Nothing is removed from your phone. To keep instant access to everything, choose a Regular plan on the Acloud website before that date.';}
   if(['verify','reset','invite'].includes(message.kind)){text='Open this single-use link: '+betaEmailLink(message,originValue)+'\nIf you did not request this, ignore this message.';}
   return text;
 }
