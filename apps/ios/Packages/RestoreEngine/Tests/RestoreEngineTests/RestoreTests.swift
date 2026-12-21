@@ -17,6 +17,16 @@ final class RestoreTests:RestoreTestBase{
   XCTAssertEqual(asset.durationSeconds,12.5)
   XCTAssertNil(asset.captureDate)
  }
+ func testColdStorageTierDecodesAndOlderResponsesStayReady()throws{
+  let id=UUID().uuidString
+  func decode(_ tier:String?)throws->ProtectedRestoreAsset{let field=tier.map{",\"storageTier\":\"\($0)\""} ?? "";return try JSONDecoder().decode(ProtectedRestoreAsset.self,from:Data("{\"id\":\"\(id)\",\"mediaType\":\"image\",\"sizeBytes\":128\(field)}".utf8))}
+  XCTAssertFalse(try decode(nil).inColdStorage)
+  XCTAssertFalse(try decode("HOT").inColdStorage)
+  XCTAssertTrue(try decode("ARCHIVED").inColdStorage)
+  XCTAssertFalse(try decode("ARCHIVED").returningFromColdStorage)
+  XCTAssertTrue(try decode("RESTORING").inColdStorage)
+  XCTAssertTrue(try decode("RESTORING").returningFromColdStorage)
+ }
 
  func testTypedPhotoSaveFilePreservesBytesAndVerifiedDownload()throws{let root=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString);try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true);defer{try? FileManager.default.removeItem(at:root)};let original=root.appendingPathComponent("verified.bin"),bytes=Data([137,80,78,71,13,10,26,10,42]);try bytes.write(to:original);let typed=try PhotoSaveFile(file:original,uti:"public.png");XCTAssertEqual(typed.url.pathExtension,"png");XCTAssertEqual(try Data(contentsOf:typed.url),bytes);typed.remove();XCTAssertFalse(FileManager.default.fileExists(atPath:typed.url.path));XCTAssertEqual(try Data(contentsOf:original),bytes);XCTAssertThrowsError(try PhotoSaveFile(file:original,uti:"unknown"))}
  func testRecentRestoreHistoryPagesByDateAndKeepsAccountScope()async throws{

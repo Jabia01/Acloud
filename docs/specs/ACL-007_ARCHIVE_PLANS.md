@@ -3,7 +3,7 @@
 Status: approved by the owner on 2026-12-20 with all defaults, except restores
 above the free allowance cost ₦100 per GB. Steps 1 and 2 implemented, including
 Paystack payment for paid restores and the web restore page. Step 3 implemented,
-including the 90-day move for free accounts (step 3b). Step 4 not started.
+including the 90-day move for free accounts (step 3b). Step 4 (iOS cold-storage badges) built 2026-12-21.
 Full spec (Claude Doc): https://claude.ai/artifact/YRatQWi7VoaRWzuB74gccr
 
 Acloud adds a second, cheaper line of plans that keep files in cold storage.
@@ -207,8 +207,8 @@ archived is lost.
 
 ## Not done in step 3
 
-- The Terms of service page does not yet mention the free-account move (sign-up
-  and pricing do).
+- Terms of service wording for cold storage is drafted (docs/legal/TERMS_OF_SERVICE_DRAFT.md
+  section 5) and must be published before `archive_free_tiering` is opened.
 - Files that were rehydrated keep their hot copy if the person later returns to an
   archive plan (safe, costs a little more).
 - Staff console view of tier counts; "Request more storage" is a support email.
@@ -226,3 +226,16 @@ archived is lost.
 - Staff console view of archive counts (query `archive_copies` directly for now).
 - A live OVHcloud trial: the upload path is checked against MinIO only. Confirm
   the OVHcloud bucket setup and storage class on staging before turning it on.
+
+## Step 4 behaviour (iOS)
+
+- `GET /assets` and `GET /assets/:id` return `storageTier` (`HOT`, `ARCHIVED` or
+  `RESTORING`). Older apps ignore it; a missing value means ready now.
+- The app's saved library shows a snowflake badge on files in cold storage, and the
+  viewer explains that the preview stays and the full file is ready within 48 hours
+  of a request (or is on its way back).
+- Files in cold storage can't be selected for restore to Photos in the app; the
+  server already refuses them with "In cold storage". Restore requests stay on the
+  website (owner decision, 2026-12-20). The app shows no prices, restore costs or
+  checkout links.
+

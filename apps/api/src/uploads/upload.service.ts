@@ -342,7 +342,7 @@ export class UploadService {
       const whereMedia = media === null ? '' : ' AND a.media_type=$4';
       const values: unknown[] = [p.userId,anchor,limit+1];
       if (media !== null) values.push(media);
-      const result = await c.query(`SELECT a.id,a.media_type,a.status,a.verified_size_bytes,a.protected_at,d.id AS device_id,d.display_name,t.thumbnail_sha256,t.cloud_version_id AS thumbnail_cloud_version,a.storage_provider,a.storage_binding,a.storage_object_key,a.storage_version_id
+      const result = await c.query(`SELECT a.id,a.media_type,a.status,a.verified_size_bytes,a.protected_at,d.id AS device_id,d.display_name,t.thumbnail_sha256,t.cloud_version_id AS thumbnail_cloud_version,a.storage_provider,a.storage_binding,a.storage_object_key,a.storage_version_id,a.storage_tier
         FROM assets a LEFT JOIN saved_thumbnails t ON t.asset_id=a.id AND t.user_id=a.user_id AND t.source_sha256=a.expected_checksum LEFT JOIN devices d ON d.id=a.device_id AND d.user_id=a.user_id
         WHERE a.user_id=$1 AND a.status='PROTECTED' AND a.privacy_deleted_at IS NULL${whereMedia}
         AND (NOT EXISTS(SELECT 1 FROM media_manifest_resources all_r WHERE all_r.asset_id=a.id AND all_r.user_id=a.user_id)
@@ -354,7 +354,7 @@ export class UploadService {
         AND ($2::uuid IS NULL OR (a.protected_at,a.id)<(SELECT protected_at,id FROM assets WHERE id=$2 AND user_id=$1))
         ORDER BY a.protected_at DESC,a.id DESC LIMIT $3`,values);
       const rows = result.rows.slice(0,limit);
-      return {items:rows.map(r => ({...safeAsset(r),thumbnailKey:savedThumbnailKey(r),protectedAt:r.protected_at,captureDate:null,durationSeconds:null,device:r.device_id ? {id:r.device_id,displayName:r.display_name} : null})),
+      return {items:rows.map(r => ({...safeAsset(r),thumbnailKey:savedThumbnailKey(r),protectedAt:r.protected_at,captureDate:null,durationSeconds:null,storageTier:r.storage_tier??'HOT',device:r.device_id ? {id:r.device_id,displayName:r.display_name} : null})),
         nextCursor:result.rows.length>limit ? Buffer.from(JSON.stringify({v:1,id:rows.at(-1)!.id,media})).toString('base64url') : null};
     });
   }
@@ -387,7 +387,7 @@ export class UploadService {
       await this.lock(c,p);
       const r=(await c.query('SELECT a.*,d.display_name FROM assets a LEFT JOIN devices d ON d.id=a.device_id AND d.user_id=a.user_id WHERE a.id=$1 AND a.user_id=$2 AND a.privacy_deleted_at IS NULL',[id,p.userId])).rows[0];
       if (!r) { void this.db.query("INSERT INTO operational_security_events(id,code) VALUES($1,'UPLOAD_TARGET_UNAVAILABLE')",[randomUUID()]).catch(()=>{}); throw new NotFoundException('Asset unavailable'); }
-      return {...safeAsset(r),protectedAt:r.protected_at,createdAt:r.created_at,captureDate:null,durationSeconds:null,device:r.device_id ? {id:r.device_id,displayName:r.display_name} : null};
+      return {...safeAsset(r),protectedAt:r.protected_at,createdAt:r.created_at,captureDate:null,durationSeconds:null,storageTier:r.storage_tier??'HOT',device:r.device_id ? {id:r.device_id,displayName:r.display_name} : null};
     });
   }
   async integrity(p:Principal,id:string){return this.db.transaction(async c=>{await this.lock(c,p);const r=(await c.query("SELECT a.id,a.media_type,a.status,a.verified_size_bytes,a.expected_checksum,v.id AS verification_id,v.storage_checksum,v.storage_size_bytes FROM assets a JOIN asset_verifications v ON v.asset_id=a.id AND v.verification_status='SUCCEEDED' WHERE a.id=$1 AND a.user_id=$2 AND a.status='PROTECTED' AND a.privacy_deleted_at IS NULL ORDER BY v.verified_at DESC LIMIT 1",[id,p.userId])).rows[0];if(!r||r.storage_checksum!==r.expected_checksum||r.storage_size_bytes!==r.verified_size_bytes)throw new NotFoundException('Verified asset unavailable');return{id:r.id,status:'PROTECTED',mediaType:r.media_type,sizeBytes:Number(r.verified_size_bytes),checksum:r.storage_checksum,verificationId:r.verification_id};});}

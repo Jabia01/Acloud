@@ -274,6 +274,15 @@ struct AcloudGalleryEntry:Identifiable,Sendable {
     var account:UUID?=nil
     var asset:UUID?=nil
     var checksum:String?=nil
+    // ACL-007: the full-quality file is in cold storage (or on its way back).
+    var coldStorage=false
+    var returning=false
+}
+enum AcloudColdStorageCopy {
+    static let badge="In cold storage"
+    static let archived="This full-quality file is kept safe in cold storage. The preview stays here, and the file is ready within 48 hours of a request."
+    static let returning="This file is coming back from cold storage and will be ready within 48 hours."
+    static let notFromApp="Items in cold storage can't be restored from the app yet. They stay safe in Acloud."
 }
 struct AcloudGalleryPresentation:Identifiable {
     let id=UUID()
@@ -323,7 +332,7 @@ struct AcloudGalleryGrid:View {
                         Button{if selecting{onSelect(entry)}else{onOpen(entry)}}label:{AcloudGalleryTile(entry:entry,selecting:selecting,selected:selected.contains(entry.id))}
                             .buttonStyle(.plain)
                             .disabled(selecting && selected.count>=10 && !selected.contains(entry.id))
-                            .accessibilityLabel("\(entry.live ? "Live Photo":entry.type == "video" ? "Video":"Photo"), \(entry.date?.formatted(date:.abbreviated,time:.shortened) ?? "date unavailable")")
+                            .accessibilityLabel("\(entry.live ? "Live Photo":entry.type == "video" ? "Video":"Photo"), \(entry.date?.formatted(date:.abbreviated,time:.shortened) ?? "date unavailable")\(entry.coldStorage ? ", \(AcloudColdStorageCopy.badge.lowercased())":"")")
                             .accessibilityHint(selecting ? "Tap to select or deselect":"Tap to view")
                             .accessibilityAddTraits(selected.contains(entry.id) ? .isSelected:[])
                     }
@@ -345,7 +354,7 @@ private struct AcloudGalleryTile:View {
                 if let local=entry.localID {AcloudLocalThumbnail(localID:local,captureDate:$capturedAt,revision:entry.revision).frame(width:geometry.size.width,height:geometry.size.width).id(local)}
                 else if let account=entry.account,let asset=entry.asset {AcloudGallerySavedImage(account:account,asset:asset,checksum:entry.checksum,side:geometry.size.width)}
                 VStack {
-                    HStack {Spacer();if selecting {Image(systemName:selected ? "checkmark.circle.fill":"circle").font(.title2).foregroundStyle(.white).padding(3).background(selected ? AcloudStyle.accent:Color.black.opacity(0.3),in:Circle()).padding(6)}}
+                    HStack {if entry.coldStorage {Image(systemName:"snowflake").font(.caption.bold()).foregroundStyle(.white).padding(5).background(Color.black.opacity(0.5),in:Circle()).padding(6).accessibilityHidden(true)};Spacer();if selecting {Image(systemName:selected ? "checkmark.circle.fill":"circle").font(.title2).foregroundStyle(.white).padding(3).background(selected ? AcloudStyle.accent:Color.black.opacity(0.3),in:Circle()).padding(6)}}
                     Spacer()
                     HStack {
                         if entry.live{Label("LIVE",systemImage:"livephoto").font(.caption2.bold())}
@@ -404,6 +413,7 @@ private struct AcloudGalleryViewerPage:View {
             else {ContentUnavailableView("Preview unavailable",systemImage:"photo")}
             Text(entry.localID != nil ? "Current device version":"Saved backup version").font(.headline)
             if let date=entry.date{Text(date.formatted(date:.long,time:.shortened)).font(.subheadline).foregroundStyle(.secondary)}
+            if entry.coldStorage {Label(entry.returning ? AcloudColdStorageCopy.returning:AcloudColdStorageCopy.archived,systemImage:"snowflake").font(.footnote).foregroundStyle(.secondary)}
         }.padding()
     }
 }

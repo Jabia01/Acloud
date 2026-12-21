@@ -5,7 +5,13 @@ import HealthClient
 // empty, which means the request is not fingerprint-bound.
 private func restoreDeploymentFingerprint()->String?{guard let value=Bundle.main.object(forInfoDictionaryKey:"BetaDeploymentFingerprint") as? String,!value.isEmpty else{return nil};return value}
 private final class RestoreNoRedirect:NSObject,URLSessionTaskDelegate,@unchecked Sendable{func urlSession(_ session:URLSession,task:URLSessionTask,willPerformHTTPRedirection response:HTTPURLResponse,newRequest request:URLRequest,completionHandler:@escaping(URLRequest?)->Void){completionHandler(nil)}}
-public struct ProtectedRestoreAsset:Decodable,Identifiable,Sendable{public let id:UUID,mediaType:String,sizeBytes:Int?;public let protectedAt:String?,captureDate:String?,durationSeconds:Double?,thumbnailKey:String?}
+public struct ProtectedRestoreAsset:Decodable,Identifiable,Sendable{public let id:UUID,mediaType:String,sizeBytes:Int?;public let protectedAt:String?,captureDate:String?,durationSeconds:Double?,thumbnailKey:String?
+ // ACL-007: where the full-quality file lives. HOT (or absent, older servers): ready now.
+ // ARCHIVED: only in cold storage, requested on the website. RESTORING: on its way back.
+ public let storageTier:String?
+ public var inColdStorage:Bool{storageTier=="ARCHIVED"||storageTier=="RESTORING"}
+ public var returningFromColdStorage:Bool{storageTier=="RESTORING"}
+}
 public struct ProtectedRestorePage:Decodable,Sendable{public let items:[ProtectedRestoreAsset],nextCursor:String?}
 public actor HTTPRestoreAPI:RestoreAPI,CompoundRestoreAPI{
  private let base:URL,tokens:any SessionTokenStore,session:URLSession
