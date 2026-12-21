@@ -72,7 +72,7 @@ export class S3ArchiveStore extends ArchiveStore{
   if(!versions.length)await this.send(new DeleteObjectCommand({Bucket,Key:key}),10000);
  }
  // Bulk tier: cheapest, ready within 48 hours. A restore already running is fine.
- async requestRestore(key:string){if(this.config.provider==='minio')return;await this.ensurePrivate();try{await this.send(new RestoreObjectCommand({Bucket:this.config.bucket,Key:key,RestoreRequest:{Days:RESTORE_DAYS,GlacierJobParameters:{Tier:'Bulk'}}}),30000);}catch(e:any){if(e?.name!=='RestoreAlreadyInProgress'&&e?.$metadata?.httpStatusCode!==409)throw e;}}
+ async requestRestore(key:string){if(this.config.provider==='minio')return;await this.ensurePrivate();try{await this.send(new RestoreObjectCommand({Bucket:this.config.bucket,Key:key,RestoreRequest:{Days:RESTORE_DAYS,...(this.aws()?{GlacierJobParameters:{Tier:'Bulk' as const}}:{})}}),30000);}catch(e:any){if(e?.name!=='RestoreAlreadyInProgress'&&e?.$metadata?.httpStatusCode!==409)throw e;}}
  async restoreState(key:string):Promise<'READY'|'PENDING'|'MISSING'>{await this.ensurePrivate();try{const h=await this.send(new HeadObjectCommand({Bucket:this.config.bucket,Key:key}),10000);if(this.config.provider==='minio')return'READY';return restoreHeaderReady(h.Restore)?'READY':'PENDING';}catch(e:any){if(e?.$metadata?.httpStatusCode===404||e?.name==='NotFound')return'MISSING';throw e;}}
  async read(key:string){await this.ensurePrivate();const o=await this.send(new GetObjectCommand({Bucket:this.config.bucket,Key:key}),6*60*60*1000);if(!o.Body||typeof o.ContentLength!=='number')throw new Error('Archive object unavailable');return{sizeBytes:o.ContentLength as number,body:o.Body as AsyncIterable<Uint8Array>};}
 }
