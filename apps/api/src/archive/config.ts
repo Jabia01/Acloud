@@ -27,9 +27,12 @@ export function archiveConfig(env:NodeJS.ProcessEnv=process.env):ArchiveConfig|n
  // The archive must never share the hot bucket: a mistake there would mix lifecycles.
  if([env.B2_BUCKET_NAME,env.S3_BUCKET].includes(bucket))invalid();
  if(provider!=='minio'&&!['production','staging'].includes(environment)&&(environment!=='test'||env.ALLOW_LIVE_ARCHIVE_TESTS!=='true'||env.EXPECTED_TEST_ARCHIVE_BUCKET!==bucket))throw new Error('Live archive test safeguards required');
- const storageClass=env.ARCHIVE_STORAGE_CLASS||(provider==='aws_deep_archive'?'DEEP_ARCHIVE':null);
+ // OVHcloud Cold Archive v2 is the DEEP_ARCHIVE class in the Paris 3-AZ region (eu-west-par);
+ // other OVHcloud regions silently map DEEP_ARCHIVE to Infrequent Access, so they are refused.
+ const storageClass=env.ARCHIVE_STORAGE_CLASS||(provider==='aws_deep_archive'||provider==='ovh_cold_archive'?'DEEP_ARCHIVE':null);
  if(storageClass&&!/^[A-Z_]{1,32}$/.test(storageClass))invalid();
  if(provider==='aws_deep_archive'&&!['DEEP_ARCHIVE','GLACIER'].includes(storageClass!))invalid();
+ if(provider==='ovh_cold_archive'&&(storageClass!=='DEEP_ARCHIVE'||region!=='eu-west-par'||new URL(endpoint).hostname!=='s3.eu-west-par.io.cloud.ovh.net'))invalid();
  return{provider:provider as ArchiveProvider,environment:environment as ArchiveConfig['environment'],endpoint,region,bucket,keyId,secret,storageClass};
 }
 // Credentials are excluded so keys can rotate without re-copying.
