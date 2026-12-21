@@ -85,6 +85,7 @@ describe('ACL-007 archive plans and tiering',{concurrency:false},()=>{
   assert.ok(!storage.versions.has(f.key+'#generated-version'));assert.ok(archive.objects.get(await akey(f.id))!.equals(f.bytes));
   assert.deepEqual(await audits(f.id,'ARCHIVE_HOT_REMOVAL'),['REQUESTED','REMOVED']);assert.ok((await pool.query('SELECT hot_removed_at FROM archive_copies WHERE asset_id=$1',[f.id])).rows[0].hot_removed_at);
   await assert.rejects(uploads.download(p,f.id),/In cold storage/);assert.equal((await tiering.removeHot(p.userId,f.id)).state,'SKIPPED');
+  assert.equal((await uploads.inventory(p,{})).items.find((i:any)=>i.id===f.id)!.storageTier,'ARCHIVED');assert.equal((await uploads.asset(p,f.id)).storageTier,'ARCHIVED');
   const q=await restores.quote(p,{assetIds:[f.id]});assert.equal(q.itemCount,1);assert.deepEqual(await tiering.summary(p.userId),{archivedFiles:1,returningFiles:0});});
 
  test('a missing archive copy, a changed copy or an account deletion stops removal',async()=>{

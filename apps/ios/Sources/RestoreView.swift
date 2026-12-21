@@ -111,11 +111,12 @@ if next{selected=[]}else{selected.formIntersection(Set(assets.map(\.id)))};messa
  func firstQueuePage()async{queueAnchor=nil;await refresh()}
  func selectVisible(_ visible:[ProtectedRestoreAsset]) {
   guard !busy,canRestore else{return}
-  selected=Set(visible.prefix(RestoreSelectionPolicy.maximum).map(\.id))
+  selected=Set(visible.filter{!$0.inColdStorage}.prefix(RestoreSelectionPolicy.maximum).map(\.id))
  }
  func select(_ id:UUID,on:Bool) {
   guard !busy,canRestore else{return}
   if !on{selected.remove(id);return}
+  if assets.first(where:{$0.id==id})?.inColdStorage == true{message=AcloudColdStorageCopy.notFromApp;return}
   guard assets.contains(where:{$0.id==id}),selected.count<RestoreSelectionPolicy.maximum else{message="Select up to 10 items per restore batch.";return}
   selected.insert(id)
  }
@@ -193,7 +194,7 @@ struct RestoreView:View {
  @State private var selecting=false
  @State private var viewer:AcloudGalleryPresentation?
  private var gallery:[AcloudGalleryEntry] {
-  model.assets.map{asset in AcloudGalleryEntry(id:asset.id.uuidString,type:asset.mediaType,date:asset.backupDate,duration:asset.durationSeconds,account:model.previewAccount,asset:asset.id,checksum:model.previewChecksum(asset.id))}
+  model.assets.map{asset in AcloudGalleryEntry(id:asset.id.uuidString,type:asset.mediaType,date:asset.backupDate,duration:asset.durationSeconds,account:model.previewAccount,asset:asset.id,checksum:model.previewChecksum(asset.id),coldStorage:asset.inColdStorage,returning:asset.returningFromColdStorage)}
    .filter{galleryFilter.includes($0)}.sorted{a,b in
     if a.date != b.date {if a.date==nil{return false};if b.date==nil{return true};return galleryOrder == .newest ? a.date!>b.date!:a.date!<b.date!}
     return a.id<b.id

@@ -33,6 +33,7 @@ We use these providers to run Acloud. Each receives only what its service needs,
 - Supabase (database) — [REGION — TO BE CONFIRMED]
 - Vercel (website) — [REGION — TO BE CONFIRMED]
 - Resend (transactional email) — [REGION — TO BE CONFIRMED]
+- OVHcloud (cold-storage copies of media) — France (Paris)
 - Paystack (payments) — Nigeria
 - Apple (app distribution; iCloud if you use it)
 

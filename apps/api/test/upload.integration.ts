@@ -271,7 +271,7 @@ describe('real PostgreSQL + private S3 generated-file uploads',{concurrency:fals
     assert.match(a.storage_object_key,/^objects\/[0-9a-f]{8}\/[0-9a-f-]{36}$/); assert.ok(!a.storage_object_key.includes(email));
     assert.ok(!JSON.stringify(upload).includes(process.env.S3_SECRET_ACCESS_KEY!)); assert.ok(!JSON.stringify(upload).includes(process.env.MINIO_ROOT_PASSWORD!));
     const metadata=(await request(app.getHttpServer()).get(`/assets/${upload.assetId}`).set('Authorization',`Bearer ${token}`).expect(200)).body;
-    assert.deepEqual(Object.keys(metadata).sort(),['captureDate','createdAt','device','durationSeconds','id','mediaType','protectedAt','sizeBytes','status']);
+    assert.deepEqual(Object.keys(metadata).sort(),['captureDate','createdAt','device','durationSeconds','id','mediaType','protectedAt','sizeBytes','status','storageTier']);
     await post('/uploads',{...body(randomBytes(5)),original_filename:'private.jpg'}).set('Idempotency-Key',randomUUID()).expect(400);
     for(const field of ['bucket','storage_object_key','storage_provider','provider_version_id'])await post('/uploads',{...body(randomBytes(5)),[field]:'arbitrary'}).set('Idempotency-Key',randomUUID()).expect(400);
   });
